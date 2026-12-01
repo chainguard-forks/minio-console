@@ -101,7 +101,8 @@
     "@babel/runtime": "^7.26.10",
     "prebuilt-install": "^2.1.3",
     "tar-fs": "^2.1.4",
-    "form-data": "^4.0.6"
+    "form-data": "^4.0.6",
+    "qs": "~6.16.1"
   },
   "overrides": {
     "form-data": "^4.0.6",
