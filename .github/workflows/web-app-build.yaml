@@ -8,8 +8,9 @@
 # This job rebuilds the web app and fails if the result differs from the
 # committed web-app/build. The build is reproducible (same output on Node 18
 # and Node 22, on different machines), so any difference means the committed
-# build is stale. To fix a failure, run `yarn build` in web-app/ and commit
-# the result.
+# build is stale. To fix a failure, run `yarn install --immutable` and then
+# `yarn build` in web-app/ with the Node version in .nvmrc, and commit the
+# result.
 
 name: Web App Build Check
 on:
@@ -52,9 +53,11 @@ jobs:
         run: yarn build
       - name: Compare with the committed build
         run: |
-          changes=$(git status --porcelain -- web-app/build)
+          # --ignored also lists new files that match a .gitignore rule (shown
+          # as "!!"). Without it, a rebuild that adds such a file would pass.
+          changes=$(git status --porcelain --ignored -- web-app/build)
           if [ -n "$changes" ]; then
-            echo "::error::web-app/build is out of date. Run 'yarn build' in web-app/ and commit the result."
+            echo "::error::web-app/build is out of date. With Node ${NVMRC} (from .nvmrc), run 'yarn install --immutable' and then 'yarn build' in web-app/, and commit the result."
             echo "$changes"
             exit 1
           fi
