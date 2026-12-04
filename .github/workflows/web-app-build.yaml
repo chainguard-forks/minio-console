@@ -1,0 +1,64 @@
+# @format
+
+# The console binary embeds the committed web-app/build directory, and no
+# workflow rebuilds it at release time. A pull request that changes the web
+# app (its source or its dependencies) must therefore commit a matching
+# rebuild, or the fix never reaches the released binary.
+#
+# This job rebuilds the web app and fails if the result differs from the
+# committed web-app/build. The build is reproducible (same output on Node 18
+# and Node 22, on different machines), so any difference means the committed
+# build is stale. To fix a failure, run `yarn install --immutable` and then
+# `yarn build` in web-app/ with the Node version in .nvmrc, and commit the
+# result.
+
+name: Web App Build Check
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .nvmrc
+      - .github/workflows/web-app-build.yaml
+      - web-app/**
+      - "!web-app/tests/**"
+
+permissions:
+  contents: read # to fetch code (actions/checkout)
+
+jobs:
+  web-app-build-up-to-date:
+    name: "Committed web-app/build Matches the Source"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@fa2e9d605c4eeb9fcad4c99c224cee0c6c7f3594 # v2.16.0
+        with:
+          egress-policy: audit
+
+      - name: Check out code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - name: Read .nvmrc
+        run: echo "NVMRC=$(cat .nvmrc)" >> $GITHUB_ENV
+      - name: Enable Corepack
+        run: corepack enable
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NVMRC }}
+      - name: Install dependencies
+        working-directory: ./web-app
+        run: yarn install --immutable
+      - name: Rebuild the web app
+        working-directory: ./web-app
+        run: yarn build
+      - name: Compare with the committed build
+        run: |
+          # --ignored also lists new files that match a .gitignore rule (shown
+          # as "!!"). Without it, a rebuild that adds such a file would pass.
+          changes=$(git status --porcelain --ignored -- web-app/build)
+          if [ -n "$changes" ]; then
+            echo "::error::web-app/build is out of date. With Node ${NVMRC} (from .nvmrc), run 'yarn install --immutable' and then 'yarn build' in web-app/, and commit the result."
+            echo "$changes"
+            exit 1
+          fi
+          echo "web-app/build matches the source."
