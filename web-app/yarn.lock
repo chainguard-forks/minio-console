@@ -13609,6 +13609,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"pdfjs-dist@patch:pdfjs-dist@npm%3A5.4.296#~/.yarn/patches/pdfjs-dist-npm-5.4.296-8918b8ec71.patch":
+  version: 5.4.296
+  resolution: "pdfjs-dist@patch:pdfjs-dist@npm%3A5.4.296#~/.yarn/patches/pdfjs-dist-npm-5.4.296-8918b8ec71.patch::version=5.4.296&hash=056fff"
+  dependencies:
+    "@napi-rs/canvas": "npm:^0.1.80"
+  dependenciesMeta:
+    "@napi-rs/canvas":
+      optional: true
+  checksum: 10c0/d38ad387966790bf9be9e66630a5f45cc8b31148903f32d178fba9d61962507d6a4b40de61f0c98bd075947a695004a3f312602e70a4c35136d8c38719750d64
+  languageName: node
+  linkType: hard
+
 "perfect-debounce@npm:^2.1.0":
   version: 2.1.0
   resolution: "perfect-debounce@npm:2.1.0"
