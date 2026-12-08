@@ -113,8 +113,8 @@ const PreviewPDF = ({
         >
           <Document
             file={path}
-            onLoadSuccess={({ _pdfInfo }) => {
-              setTotalPages(_pdfInfo.numPages || 0);
+            onLoadSuccess={({ numPages }) => {
+              setTotalPages(numPages || 0);
               setErrorState(false);
               onLoad();
             }}
