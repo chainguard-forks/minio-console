@@ -58,8 +58,10 @@ func PrepareConsoleHTTPClient(clientIP string) *http.Client {
 // With the setting on, which is the default, GlobalTransport verifies the
 // certificate of the server against the CA certificates of GlobalRootCAs; a
 // nil GlobalRootCAs stands for the CA certificates of the system. With the
-// setting off, GlobalTransport accepts any certificate and the CA
-// certificates play no part.
+// setting off, GlobalTransport skips that verification (InsecureSkipVerify):
+// it checks neither the signer, nor the host name, nor the expiry, and the CA
+// certificates play no part. crypto/tls still refuses a certificate it cannot
+// use, such as one whose key exceeds the sizes it accepts.
 //
 // GlobalTransport is built before GlobalRootCAs is loaded, so the code that
 // loads the CA certificates calls this afterwards, and before anything uses

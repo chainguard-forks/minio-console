@@ -79,9 +79,10 @@ var (
 			// Can't use TLSv1.0 because of POODLE and BEAST using CBC cipher
 			// Can't use TLSv1.1 because of RC4 cipher usage
 			MinVersion: tls.VersionTLS12,
-			// Any certificate is accepted only when
-			// CONSOLE_OUTBOUND_TLS_VERIFY is "off". By default the
-			// certificate of the server is verified. The setting is read
+			// The certificate of the server is verified unless
+			// CONSOLE_OUTBOUND_TLS_VERIFY says "off" (in any case, with
+			// white space around it ignored; see
+			// lookupOutboundTLSVerify). The setting is read
 			// here when the package is initialized, and again by
 			// ConfigureGlobalTransportTLS.
 			InsecureSkipVerify: outboundTLSSkipVerify(),

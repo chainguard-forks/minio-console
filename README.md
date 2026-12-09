@@ -184,8 +184,10 @@ Following tree structure is expected for supporting multiple domains:
 
 ## Connect Console to a Minio using TLS and a self-signed certificate
 
-`console server` verifies the TLS certificate of MinIO, and the one of an enabled log or audit webhook
-(`CONSOLE_LOGGER_WEBHOOK_ENDPOINT`, `CONSOLE_AUDIT_WEBHOOK_ENDPOINT`). Copy under `~/.console/certs/CAs` the
+By default, `console server` verifies the TLS certificate of MinIO, the one of an enabled log or audit webhook
+(`CONSOLE_LOGGER_WEBHOOK_ENDPOINT`, `CONSOLE_AUDIT_WEBHOOK_ENDPOINT`), and the one of the OpenID provider when it
+ends a session there. `CONSOLE_OUTBOUND_TLS_VERIFY` turns that verification off (see "Turn verification off"
+below). Copy under `~/.console/certs/CAs` the
 certificate of the certificate authority that signed the certificate of MinIO. When the certificate of MinIO is
 self-signed, copy that certificate itself.
 
@@ -196,8 +198,8 @@ export CONSOLE_MINIO_SERVER=https://localhost:9000
 
 You can verify that the apis work by doing the request on `localhost:9090/api/v1/...`
 
-`console server` refuses the certificate of MinIO, and the one of an enabled log or audit webhook, unless all of this
-holds:
+While verification is on, `console server` refuses the certificate of MinIO, and the one of an enabled log or audit
+webhook, unless all of this holds:
 
  - `console server` trusts the certificate itself, or a certificate that it trusts has signed it, directly or
    through intermediate certificates;
@@ -218,17 +220,19 @@ On Linux, `console server` reads the certificates of the system once, from the p
 `SSL_CERT_FILE` names a file that is read instead of the system's file, and `SSL_CERT_DIR` a list of
 directories, separated by `:`, that are read instead of the system's directories. A directory that is to be added to
 those of the system is therefore given together with them, for example
-`SSL_CERT_DIR=/etc/ssl/certs:/etc/ssl/minio-ca`.
+`SSL_CERT_DIR=/etc/ssl/certs:/etc/ssl/extra-ca`.
 
-When `console server` refuses the certificate of MinIO, it answers a login with an access key and a secret key with
+When verification is on and `console server` refuses the certificate of MinIO, it answers a login with an access key and a secret key with
 `invalid login`, and it logs the reason, for example `x509: certificate signed by unknown authority`. When it refuses
 the certificate of an enabled log or audit webhook, it does not start.
 
-### Accept any certificate
+### Turn verification off
 
 With `CONSOLE_OUTBOUND_TLS_VERIFY` set to `off`, `console server` does not verify the TLS certificate of MinIO, nor
-the one of a log or audit webhook. It accepts any certificate from them: whoever signed it, whichever host it names,
-expired or not. A certificate under `~/.console/certs/CAs` then changes nothing in these calls.
+the one of a log or audit webhook or of the OpenID provider. It does not check who signed the certificate, which host
+it names, or whether it has expired, and a certificate under `~/.console/certs/CAs` then changes nothing in these
+calls. Go's TLS client still refuses a certificate that it cannot use at all, for example one whose key is larger
+than the sizes it accepts.
 
 ```sh
 export CONSOLE_OUTBOUND_TLS_VERIFY=off
