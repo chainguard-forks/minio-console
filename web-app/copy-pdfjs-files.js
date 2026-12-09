@@ -10,6 +10,8 @@
 // nothing else. Anything else in wasm/ is removed. Other entries of
 // public/scripts/ are left alone. Symbolic links are not followed: a link in
 // place of one of these entries is replaced, and its target is not touched.
+// If public/ or public/scripts/ is not a real directory (a link, a file),
+// the script changes nothing and exits with status 1.
 //
 // With --check it changes nothing, lists every one of these files that is
 // missing or differs from the installed pdfjs-dist, every other entry of
@@ -45,6 +47,16 @@ const files = [
 const lstat = (entry) => fs.lstatSync(entry, { throwIfNoEntry: false });
 const isDir = (entry) => lstat(entry)?.isDirectory() === true;
 const isFile = (entry) => lstat(entry)?.isFile() === true;
+// Refuse to work through a link above the files: lstat of public/scripts/wasm
+// would follow one at public/ or public/scripts/.
+for (const dir of [path.dirname(scripts), scripts]) {
+  if (lstat(dir) && !isDir(dir)) {
+    console.error(
+      `${path.relative(__dirname, dir)} is not a directory: remove it, then run 'node copy-pdfjs-files.js'.`,
+    );
+    process.exit(1);
+  }
+}
 // A file matches when it is a regular file in a real directory (not reached
 // through a link) and has the same bytes.
 const same = (from, to) =>
