@@ -43,7 +43,8 @@ if (check) {
   const stale = files
     .filter(
       ([from, to]) =>
-        !fs.existsSync(to) || !fs.readFileSync(from).equals(fs.readFileSync(to)),
+        !fs.existsSync(to) ||
+        !fs.readFileSync(from).equals(fs.readFileSync(to)),
     )
     .map(([, to]) => to)
     .concat(extra.map((name) => path.join(wasmTo, name)));
@@ -59,11 +60,18 @@ if (check) {
   }
   console.log(`public/scripts matches pdfjs-dist ${version}.`);
 } else {
-  // Copy over the files in place, without removing the directory first,
-  // so that two scripts that run this at the same time do not fail.
+  // Each file is written to a temporary name in public/scripts/ and then
+  // renamed over its destination, and the directory is never removed, so
+  // that two scripts that run this at the same time in one checkout do not
+  // fail or leave a file half written.
   fs.mkdirSync(wasmTo, { recursive: true });
   for (const [from, to] of files) {
-    fs.copyFileSync(from, to);
+    const tmp = path.join(
+      scripts,
+      `.copy-pdfjs-${process.pid}-${path.basename(to)}`,
+    );
+    fs.copyFileSync(from, tmp);
+    fs.renameSync(tmp, to);
   }
   // A file that a later version drops does not stay behind.
   for (const name of extra) {
