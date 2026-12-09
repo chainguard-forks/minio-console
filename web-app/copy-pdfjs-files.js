@@ -5,9 +5,13 @@
 // bundles into the app. Running this before every build keeps them so after
 // an update of pdfjs-dist: the copies change, and so does web-app/build.
 //
-// With --check it copies nothing, lists every file of public/scripts/ that
-// differs from the installed pdfjs-dist, and exits with status 1 if there
-// is one. The Web App Build Check runs it before the build.
+// public/scripts/ holds these files and nothing else: anything else found
+// there, in wasm/ or beside it, is removed.
+//
+// With --check it changes nothing, lists every file of public/scripts/ that
+// differs from the installed pdfjs-dist, is missing, or is not one of these
+// files, and exits with status 1 if there is one. The Web App Build Check
+// runs it before the build.
 
 const fs = require("fs");
 const path = require("path");
@@ -33,25 +37,34 @@ const files = [
     .readdirSync(wasmFrom)
     .map((name) => [path.join(wasmFrom, name), path.join(wasmTo, name)]),
 ];
-const wanted = new Set(files.map(([, to]) => path.basename(to)));
-// Files in wasm/ that the installed pdfjs-dist does not have.
-const extra = fs.existsSync(wasmTo)
-  ? fs.readdirSync(wasmTo).filter((name) => !wanted.has(name))
-  : [];
+
+const isDir = (entry) =>
+  fs.existsSync(entry) && fs.statSync(entry).isDirectory();
+const isFile = (entry) => fs.existsSync(entry) && fs.statSync(entry).isFile();
+const list = (dir) =>
+  isDir(dir) ? fs.readdirSync(dir).map((name) => path.join(dir, name)) : [];
+// Entries of public/scripts/ and of its wasm/ that are in the way, compared
+// by full path: one that is not to be shipped, a directory where a file to
+// ship belongs, and a wasm that is not a directory.
+const wanted = new Set(files.map(([, to]) => to));
+const unwanted = (entry) => !wanted.has(entry) || isDir(entry);
+const extra = list(scripts)
+  .filter((entry) => entry !== wasmTo && unwanted(entry))
+  .concat(list(wasmTo).filter(unwanted))
+  .concat(fs.existsSync(wasmTo) && !isDir(wasmTo) ? [wasmTo] : []);
 
 if (check) {
   const stale = files
     .filter(
       ([from, to]) =>
-        !fs.existsSync(to) ||
-        !fs.readFileSync(from).equals(fs.readFileSync(to)),
+        !isFile(to) || !fs.readFileSync(from).equals(fs.readFileSync(to)),
     )
     .map(([, to]) => to)
-    .concat(extra.map((name) => path.join(wasmTo, name)));
+    .concat(extra.filter((entry) => !wanted.has(entry)));
   const version = require(path.join(pdfjsDist, "package.json")).version;
-  for (const file of stale) {
+  for (const entry of stale) {
     console.error(
-      `${path.relative(__dirname, file)} does not match pdfjs-dist ${version}`,
+      `${path.relative(__dirname, entry)} does not match pdfjs-dist ${version}`,
     );
   }
   if (stale.length > 0) {
@@ -60,21 +73,15 @@ if (check) {
   }
   console.log(`public/scripts matches pdfjs-dist ${version}.`);
 } else {
-  // Each file is written to a temporary name in public/scripts/ and then
-  // renamed over its destination, and the directory is never removed, so
-  // that two scripts that run this at the same time in one checkout do not
-  // fail or leave a file half written.
+  // Remove what is not to be shipped, then copy over the files in place.
+  // Nothing is staged under another name and the wasm/ directory is never
+  // removed, so two scripts that run this at the same time in one checkout
+  // both succeed and leave the same files.
+  for (const entry of extra) {
+    fs.rmSync(entry, { recursive: true, force: true });
+  }
   fs.mkdirSync(wasmTo, { recursive: true });
   for (const [from, to] of files) {
-    const tmp = path.join(
-      scripts,
-      `.copy-pdfjs-${process.pid}-${path.basename(to)}`,
-    );
-    fs.copyFileSync(from, tmp);
-    fs.renameSync(tmp, to);
-  }
-  // A file that a later version drops does not stay behind.
-  for (const name of extra) {
-    fs.rmSync(path.join(wasmTo, name), { force: true });
+    fs.copyFileSync(from, to);
   }
 }
