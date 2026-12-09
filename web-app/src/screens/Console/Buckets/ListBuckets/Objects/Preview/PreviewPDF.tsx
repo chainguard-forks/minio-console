@@ -20,6 +20,23 @@ import { Box, Button, InformativeMessage } from "mds";
 
 pdfjs.GlobalWorkerOptions.workerSrc = "./scripts/pdf.worker.min.mjs";
 
+// pdf.js 5 no longer builds its JPEG 2000 (OpenJPEG) and ICC colour (qcms)
+// decoders into the worker. It loads them at run time from `wasmUrl`, so the
+// files from pdfjs-dist/wasm are shipped in public/scripts/wasm/.
+//
+// The URL is resolved against document.baseURI so it follows the <base href>
+// that the server rewrites when the console runs under CONSOLE_SUBPATH, the
+// same base the relative workerSrc above resolves against. It has to be
+// absolute because the worker fetches some of these files itself, and a
+// relative URL there would resolve against the worker script's own location.
+// pdf.js requires the trailing slash.
+//
+// Kept outside the component so the object stays the same between renders;
+// react-pdf reloads the document whenever `options` changes.
+const pdfOptions = {
+  wasmUrl: new URL("scripts/wasm/", document.baseURI).href,
+};
+
 interface IPreviewPDFProps {
   path: string;
   loading: boolean;
@@ -113,6 +130,7 @@ const PreviewPDF = ({
         >
           <Document
             file={path}
+            options={pdfOptions}
             onLoadSuccess={({ numPages }) => {
               setTotalPages(numPages || 0);
               setErrorState(false);
