@@ -1,0 +1,13 @@
+diff --git a/build/pdf.mjs b/build/pdf.mjs
+index a33949b08e35e2edf09321c382b9ee34b3a56a8d..ba533448b29fa8f662cd63fc5b5643897f91508a 100644
+--- a/build/pdf.mjs
++++ b/build/pdf.mjs
+@@ -8185,7 +8185,7 @@ async function node_utils_fetchData(url) {
+ class NodeFilterFactory extends BaseFilterFactory {}
+ class NodeCanvasFactory extends BaseCanvasFactory {
+   _createCanvas(width, height) {
+-    const require = process.getBuiltinModule("module").createRequire(import.meta.url);
++    const require = process.getBuiltinModule("module").createRequire(process.cwd() + "/");
+     const canvas = require("@napi-rs/canvas");
+     return canvas.createCanvas(width, height);
+   }
