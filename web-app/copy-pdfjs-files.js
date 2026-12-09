@@ -5,13 +5,16 @@
 // bundles into the app. Running this before every build keeps them so after
 // an update of pdfjs-dist: the copies change, and so does web-app/build.
 //
-// public/scripts/ holds these files and nothing else: anything else found
-// there, in wasm/ or beside it, is removed.
+// This script owns two entries of public/scripts/: the file
+// pdf.worker.min.mjs and the directory wasm/, which holds the decoders and
+// nothing else. Anything else in wasm/ is removed. Other entries of
+// public/scripts/ are left alone. Symbolic links are not followed: a link in
+// place of one of these entries is replaced, and its target is not touched.
 //
-// With --check it changes nothing, lists every file of public/scripts/ that
-// differs from the installed pdfjs-dist, is missing, or is not one of these
-// files, and exits with status 1 if there is one. The Web App Build Check
-// runs it before the build.
+// With --check it changes nothing, lists every one of these files that is
+// missing or differs from the installed pdfjs-dist, every other entry of
+// wasm/, and a wasm that is not a directory, and exits with status 1 if
+// there is one. The Web App Build Check runs it before the build.
 
 const fs = require("fs");
 const path = require("path");
@@ -38,29 +41,31 @@ const files = [
     .map((name) => [path.join(wasmFrom, name), path.join(wasmTo, name)]),
 ];
 
-const isDir = (entry) =>
-  fs.existsSync(entry) && fs.statSync(entry).isDirectory();
-const isFile = (entry) => fs.existsSync(entry) && fs.statSync(entry).isFile();
-const list = (dir) =>
-  isDir(dir) ? fs.readdirSync(dir).map((name) => path.join(dir, name)) : [];
-// Entries of public/scripts/ and of its wasm/ that are in the way, compared
-// by full path: one that is not to be shipped, a directory where a file to
-// ship belongs, and a wasm that is not a directory.
+// lstat, so that a symbolic link counts as neither a file nor a directory.
+const lstat = (entry) => fs.lstatSync(entry, { throwIfNoEntry: false });
+const isDir = (entry) => lstat(entry)?.isDirectory() === true;
+const isFile = (entry) => lstat(entry)?.isFile() === true;
+// A file matches when it is a regular file in a real directory (not reached
+// through a link) and has the same bytes.
+const same = (from, to) =>
+  isDir(path.dirname(to)) &&
+  isFile(to) &&
+  fs.readFileSync(from).equals(fs.readFileSync(to));
+// Entries of wasm/ that are not decoders to ship, compared by full path.
 const wanted = new Set(files.map(([, to]) => to));
-const unwanted = (entry) => !wanted.has(entry) || isDir(entry);
-const extra = list(scripts)
-  .filter((entry) => entry !== wasmTo && unwanted(entry))
-  .concat(list(wasmTo).filter(unwanted))
-  .concat(fs.existsSync(wasmTo) && !isDir(wasmTo) ? [wasmTo] : []);
+const extra = isDir(wasmTo)
+  ? fs
+      .readdirSync(wasmTo)
+      .map((name) => path.join(wasmTo, name))
+      .filter((entry) => !wanted.has(entry))
+  : [];
 
 if (check) {
   const stale = files
-    .filter(
-      ([from, to]) =>
-        !isFile(to) || !fs.readFileSync(from).equals(fs.readFileSync(to)),
-    )
+    .filter(([from, to]) => !same(from, to))
     .map(([, to]) => to)
-    .concat(extra.filter((entry) => !wanted.has(entry)));
+    .concat(extra)
+    .concat(lstat(wasmTo) && !isDir(wasmTo) ? [wasmTo] : []);
   const version = require(path.join(pdfjsDist, "package.json")).version;
   for (const entry of stale) {
     console.error(
@@ -73,15 +78,39 @@ if (check) {
   }
   console.log(`public/scripts matches pdfjs-dist ${version}.`);
 } else {
-  // Remove what is not to be shipped, then copy over the files in place.
-  // Nothing is staged under another name and the wasm/ directory is never
-  // removed, so two scripts that run this at the same time in one checkout
-  // both succeed and leave the same files.
+  // Removes entry unless it is a directory, without following a link.
+  // unlink never removes a directory, so a wasm/ that another run of this
+  // script has just made stays.
+  const unlink = (entry) => {
+    try {
+      fs.unlinkSync(entry);
+    } catch (err) {
+      if (!["ENOENT", "EISDIR", "EPERM"].includes(err.code)) throw err;
+    }
+  };
   for (const entry of extra) {
     fs.rmSync(entry, { recursive: true, force: true });
   }
+  if (!isDir(wasmTo)) {
+    unlink(wasmTo);
+  }
   fs.mkdirSync(wasmTo, { recursive: true });
+  // A file that already matches is not written again, so a build of a
+  // checkout that is up to date changes nothing and nobody reading the files
+  // meanwhile sees one half written. A file that differs is copied over in
+  // place, after whatever stands there that is not a regular file was
+  // removed. Two runs of this script at the same time in one checkout both
+  // succeed and leave the same files; while a file is being updated, a
+  // reader may see it half written.
   for (const [from, to] of files) {
+    if (same(from, to)) {
+      continue;
+    }
+    if (isDir(to)) {
+      fs.rmSync(to, { recursive: true, force: true });
+    } else if (lstat(to) && !isFile(to)) {
+      unlink(to);
+    }
     fs.copyFileSync(from, to);
   }
 }

@@ -16,9 +16,9 @@
 # committed in web-app/public/scripts are those of the installed pdfjs-dist
 # (`node copy-pdfjs-files.js --check` in web-app/). `yarn build` copies them
 # from pdfjs-dist itself; this step fails even where the copy did not run.
-# The job then removes public/scripts, so that the comparison after the
-# build (which covers web-app/public too) fails if `yarn build` no longer
-# copies them.
+# The job then removes those files, so that the comparison after the build
+# (which covers web-app/public too) fails if `yarn build` no longer copies
+# them.
 
 name: Web App Build Check
 on:
@@ -61,7 +61,7 @@ jobs:
         run: node copy-pdfjs-files.js --check
       - name: Remove the pdf.js files, which the build must copy again
         working-directory: ./web-app
-        run: rm -r public/scripts
+        run: rm -r public/scripts/pdf.worker.min.mjs public/scripts/wasm
       - name: Rebuild the web app
         working-directory: ./web-app
         run: yarn build
@@ -71,8 +71,8 @@ jobs:
           # as "!!"). Without it, a rebuild that adds such a file would pass.
           changes=$(git status --porcelain --ignored -- web-app/build web-app/public)
           if [ -n "$changes" ]; then
-            echo "::error::web-app/build is out of date. With Node ${NVMRC} (from .nvmrc), run 'yarn install --immutable' and then 'yarn build' in web-app/, and commit the result."
+            echo "::error::web-app/build or web-app/public is out of date. With Node ${NVMRC} (from .nvmrc), run 'yarn install --immutable' and then 'yarn build' in web-app/, and commit the result."
             echo "$changes"
             exit 1
           fi
-          echo "web-app/build matches the source."
+          echo "web-app/build and web-app/public match the source."
