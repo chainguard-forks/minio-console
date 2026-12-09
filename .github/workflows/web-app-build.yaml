@@ -11,6 +11,11 @@
 # build is stale. To fix a failure, run `yarn install --immutable` and then
 # `yarn build` in web-app/ with the Node version in .nvmrc, and commit the
 # result.
+#
+# Before the build, the job checks that the pdf.js worker and wasm files
+# committed in web-app/public/scripts are those of the installed pdfjs-dist
+# (`node copy-pdfjs-files.js --check` in web-app/). `yarn build` copies them
+# from pdfjs-dist itself; this step fails even where the copy did not run.
 
 name: Web App Build Check
 on:
@@ -48,6 +53,9 @@ jobs:
       - name: Install dependencies
         working-directory: ./web-app
         run: yarn install --immutable
+      - name: Check the pdf.js files against pdfjs-dist
+        working-directory: ./web-app
+        run: node copy-pdfjs-files.js --check
       - name: Rebuild the web app
         working-directory: ./web-app
         run: yarn build
