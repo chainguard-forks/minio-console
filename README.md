@@ -220,8 +220,9 @@ finds in these places when it starts:
  - `public.crt` and `private.key` in one of its domain directories, such as `<dir>/example.com`, when the certs
    directory has a pair of its own: without one, it does not read the domain directories;
  - the certificate and key given with `--tls-certificate` and `--tls-key`;
- - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, or is a symbolic link to
-   a path that is not there, and a file in the `CAs` directory that it is not allowed to read.
+ - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
+   directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
+   allowed to read.
 
 When it cannot create the certs directory for lack of permission, or may not search it, it logs
 `Unable to use certs directory` and loads the rest, `--tls-certificate`, `--tls-key` and `--tls-ca` among it. When it

@@ -205,6 +205,33 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 			},
 			wantErr: func(string) string { return "is a symbolic link to a path that is not there" },
 		},
+		{
+			name: "a CAs path that is a symbolic link into a directory that may not be searched",
+			setup: func(t *testing.T, dir string) map[string]string {
+				skipAsRoot(t)
+				denied := t.TempDir()
+				require.NoError(t, os.Mkdir(filepath.Join(denied, "cas"), 0o700))
+				denyUntilCleanup(t, denied, 0)
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				require.NoError(t, os.Symlink(filepath.Join(denied, "cas"), filepath.Join(dir, certs.CertsCADir)))
+				return nil
+			},
+			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
+		},
+		{
+			name: "a valid pair, and --tls-certificate and --tls-key with an encrypted key that only the manager can load",
+			setup: func(t *testing.T, dir string) map[string]string {
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				other := t.TempDir()
+				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+				encryptKey(t, filepath.Join(other, "tls.key"), "secret")
+				t.Setenv(certs.EnvCertPassword, "secret")
+				_, err := certs.LoadX509KeyPair(filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+				require.NoError(t, err)
+				return map[string]string{"tls-certificate": filepath.Join(other, "tls.crt"), "tls-key": filepath.Join(other, "tls.key")}
+			},
+			wantErr: func(string) string { return "unable to load TLS certificate '" },
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -324,29 +351,28 @@ func denyUntilCleanup(t *testing.T, dir string, mode os.FileMode) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 }
 
-// --tls-certificate and --tls-key are accepted as the one that serves them
-// accepts them: with data after the key's PEM block when the certs directory
-// holds no pair and the HTTPS listener serves them, and with text after the
-// certificate's PEM block in any case.
+// --tls-certificate and --tls-key that the HTTPS listener can load do not
+// stop the start: with data after the key's PEM block, or text after the
+// certificate's. As before, a certificate file with text after its PEM block
+// is not counted among the console's public certificates.
 func TestLoadAllCertsAcceptsWhatIsServed(t *testing.T) {
 	tests := []struct {
 		name      string
 		ownPair   bool
 		certAfter string
 		keyAfter  string
+		want      int
 	}{
-		{name: "a blank line after the key, no pair in the certs directory", keyAfter: "\n"},
-		{name: "text after the certificate, no pair in the certs directory", certAfter: "a comment\n"},
-		{name: "text after the certificate, a pair in the certs directory", ownPair: true, certAfter: "a comment\n"},
+		{name: "a blank line after the key, no pair in the certs directory", keyAfter: "\n", want: 1},
+		{name: "text after the certificate, no pair in the certs directory", certAfter: "a comment\n", want: 0},
+		{name: "text after the certificate, a pair in the certs directory", ownPair: true, certAfter: "a comment\n", want: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			keepCertGlobals(t)
 			dir := t.TempDir()
-			want := 1
 			if tt.ownPair {
 				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-				want = 2
 			}
 			other := t.TempDir()
 			certFile, keyFile := filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key")
@@ -362,9 +388,24 @@ func TestLoadAllCertsAcceptsWhatIsServed(t *testing.T) {
 				"tls-key":         keyFile,
 			}))
 			require.NoError(t, err)
-			assert.Len(t, api.GlobalPublicCerts, want)
+			assert.Len(t, api.GlobalPublicCerts, tt.want)
 		})
 	}
+}
+
+// encryptKey rewrites the PEM key in name as a legacy encrypted PEM block,
+// which certs.LoadX509KeyPair decrypts with CONSOLE_CERT_PASSWD and
+// tls.LoadX509KeyPair cannot load.
+func encryptKey(t *testing.T, name, password string) {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	block, _ := pem.Decode(data)
+	require.NotNil(t, block)
+	// nolint:staticcheck // ignore SA1019: the legacy form is the one to test
+	encrypted, err := x509.EncryptPEMBlock(rand.Reader, block.Type, block.Bytes, []byte(password), x509.PEMCipherAES256)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(name, pem.EncodeToMemory(encrypted), 0o600))
 }
 
 func appendTo(t *testing.T, name, content string) {
