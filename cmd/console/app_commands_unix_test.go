@@ -350,3 +350,70 @@ func TestEmptyPipeCertificateStopsTheStart(t *testing.T) {
 	require.NoError(t, <-written)
 	assert.Empty(t, api.GlobalPublicCerts)
 }
+
+// A certificate given in double quotes is read with its quotes, as on the
+// base. Where a file has that name, its blocks are checked as those of a
+// name given without quotes, since they are the ones that turn HTTPS on.
+// The name holds double quotes, which Windows does not allow.
+func TestQuotedCertificateThatNamesAFileIsChecked(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	leaf, err := os.ReadFile("tls.crt")
+	require.NoError(t, err)
+	writeFile(t, `"tls.crt"`, string(leaf)+"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"+string(leaf))
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unable to load TLS certificate '"tls.crt"'`)
+}
+
+// A file named by a quoted certificate that is there and cannot be read
+// stops the start, instead of leaving the console on HTTP alone.
+func TestQuotedCertificateThatNamesAnUnreadableFileStops(t *testing.T) {
+	skipAsRoot(t)
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	leaf, err := os.ReadFile("tls.crt")
+	require.NoError(t, err)
+	writeFile(t, `"tls.crt"`, string(leaf))
+	require.NoError(t, os.Chmod(`"tls.crt"`, 0))
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unable to load TLS certificate '"tls.crt"'`)
+	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// The parse of the public certificates takes a certificate under any PEM
+// label, as certs.ParsePublicCertFile does: one labeled "X509 CERTIFICATE",
+// which the block check skips, still turns HTTPS on as on the base.
+func TestQuotedCertificateWithAnotherLabelIsTaken(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	leaf, err := os.ReadFile("tls.crt")
+	require.NoError(t, err)
+	block, _ := pem.Decode(leaf)
+	require.NotNil(t, block)
+	writeFile(t, `"tls.crt"`, string(pem.EncodeToMemory(&pem.Block{Type: "X509 CERTIFICATE", Bytes: block.Bytes})))
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	})))
+	assert.Len(t, api.GlobalPublicCerts, 1)
+}

@@ -678,27 +678,6 @@ func TestQuotedValueBesideAPairLeavesTheCAOut(t *testing.T) {
 	}
 }
 
-// A certificate given in double quotes is read with its quotes, as on the
-// base. Where a file has that name, its blocks are checked as those of a
-// name given without quotes, since they are the ones that turn HTTPS on.
-func TestQuotedCertificateThatNamesAFileIsChecked(t *testing.T) {
-	keepCertGlobals(t)
-	dir := t.TempDir()
-	t.Chdir(dir)
-	writePair(t, "tls.crt", "tls.key")
-	leaf, err := os.ReadFile("tls.crt")
-	require.NoError(t, err)
-	writeFile(t, `"tls.crt"`, string(leaf)+"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"+string(leaf))
-
-	err = loadAllCerts(serverContext(t, map[string]string{
-		"certs-dir":       filepath.Join(dir, "certs"),
-		"tls-certificate": `"tls.crt"`,
-		"tls-key":         "tls.key",
-	}))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unable to load TLS certificate '"tls.crt"'`)
-}
-
 // A certificate block at the start of the file with space before it is
 // read by the parse of the public certificates, which trims the space, and
 // not by the listener: one that does not parse stops the start too.

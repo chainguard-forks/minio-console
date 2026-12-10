@@ -24,6 +24,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,12 +216,12 @@ func loadAllCerts(ctx *cli.Context) error {
 			}
 			// The manager and the public certificates get the values as they
 			// were given, quotes and all, as on the base. A quoted value
-			// usually names no file there: the base returned the manager's error, which
-			// StartServer logged before it went on without loading the rest
-			// (--tls-ca and the reload on SIGHUP), and the listener, whose
-			// parser removes the quotes, loads the pair checked above. Where
-			// the manager is nil, AddCertificate loads nothing, and the file
-			// named as given is read below.
+			// usually names no file there: the base returned the manager's
+			// error, which StartServer logged before it went on without
+			// loading the rest (--tls-ca and the reload on SIGHUP), and the
+			// listener, whose parser removes the quotes, loads the pair
+			// checked above. Where the manager is nil, AddCertificate loads
+			// nothing, and the file named as given is read below.
 			quoted := rawCertificate != swaggerServerCertificate || rawCertificateKey != swaggerServerCertificateKey
 			if err = api.GlobalTLSCertsManager.AddCertificate(rawCertificate, rawCertificateKey); err != nil {
 				if !quoted {
@@ -415,23 +416,29 @@ func checkCertificateFile(name string) error {
 // loadFlagPublicCerts adds the certificates of the --tls-certificate file
 // to the console's public certificates, as certs.ParsePublicCertFile parses
 // them, and reads the file once, where the base read it. A file it cannot
-// read or parse is left out as on the base, with one exception: when the
-// certs directory gave no certificate, a certificate block in the file
-// that cannot be decoded or parsed stops the start, intermediates too.
-// Without it the console could be left on HTTP alone without a word, since
-// the HTTPS listener is not started without a certificate, or could serve a
-// chain that lacks the block, since the PEM decoder skips a block that it
-// cannot decode when another follows. A file that holds no certificate
-// block, such as a pipe whose writer sent nothing, stops it too. Text after
-// the blocks, and blocks of another type, do not stop it; text after the
-// blocks leaves it on HTTP as on the base. A name given in quotes is read
-// with its quotes, as on the base, and usually names no file.
+// read or parse is left out as on the base, except when the certs
+// directory gave no certificate. Then the start stops at a file that is
+// there and cannot be read, at one in which neither the block check nor
+// the parse finds a certificate, such as a pipe whose writer sent nothing,
+// and at a certificate block that cannot be decoded or parsed,
+// intermediates too. Without that the console could be left on HTTP alone
+// without a word, since the HTTPS listener is not started without a
+// certificate, or could serve a chain that lacks the block, since the PEM
+// decoder skips a block that it cannot decode when another follows. Text
+// after the blocks, and blocks of another type, do not stop it; text after
+// the blocks leaves it on HTTP as on the base. A name given in quotes is
+// read with its quotes, as on the base, and usually names no file.
 func loadFlagPublicCerts(name string) error {
+	first := len(api.GlobalPublicCerts) == 0
 	data, err := os.ReadFile(name)
 	if err != nil {
+		if first && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
+		}
 		return nil
 	}
-	if len(api.GlobalPublicCerts) == 0 {
+	x509Certs, parseErr := parsePublicCerts(data, name)
+	if first {
 		// parsePublicCerts trims the space before the first block, and the
 		// listener does not: the check reads the file both ways, so that a
 		// block either of them reads is checked.
@@ -439,14 +446,16 @@ func loadFlagPublicCerts(name string) error {
 		if n, err = checkCertificateBlocks(data); err == nil {
 			trimmed, err = checkCertificateBlocks(bytes.TrimSpace(data))
 		}
-		if err == nil && n == 0 && trimmed == 0 {
+		// parsePublicCerts takes a block of any type, such as one labeled
+		// "X509 CERTIFICATE", which the check skips.
+		if err == nil && n == 0 && trimmed == 0 && parseErr != nil {
 			err = errors.New("it holds no certificate")
 		}
 		if err != nil {
 			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
 		}
 	}
-	if x509Certs, err := parsePublicCerts(data, name); err == nil {
+	if parseErr == nil {
 		api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
 	}
 	return nil
