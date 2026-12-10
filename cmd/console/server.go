@@ -18,6 +18,7 @@ package main
 
 import (
 	"crypto/tls"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -201,12 +202,8 @@ func loadAllCerts(ctx *cli.Context) error {
 			// AddCertificate. The pair is loaded here as the listener loads
 			// it, so that one that fails to load stops the start also when
 			// the manager is nil and AddCertificate loads nothing.
-			// A pair that can be read once only, such as a pipe, is left to
-			// the manager and the listener, which read it as on the base.
-			if !readOnce(swaggerServerCertificate, swaggerServerCertificateKey) {
-				if _, err = tls.LoadX509KeyPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
-					return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", swaggerServerCertificate, swaggerServerCertificateKey, err)
-				}
+			if err = loadListenerPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+				return err
 			}
 			if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
 				return err
@@ -360,15 +357,49 @@ func checkListenerPair(server *api.Server) error {
 	if cert == "" || key == "" {
 		return nil
 	}
-	// A pair that can be read once only, such as a pipe, is left to the
-	// listener.
-	if readOnce(cert, key) {
-		return nil
+	return loadListenerPair(cert, key)
+}
+
+// loadListenerPair loads cert and key as the HTTPS listener does, with
+// tls.LoadX509KeyPair. When one of them can be read once only, such as a
+// pipe, it is left to the listener, which reads it as on the base, and the
+// other is read alone: it must be readable and hold a PEM block of its kind.
+func loadListenerPair(cert, key string) error {
+	certOnce, keyOnce := readOnce(cert), readOnce(key)
+	var err error
+	switch {
+	case !certOnce && !keyOnce:
+		_, err = tls.LoadX509KeyPair(cert, key)
+	case !certOnce:
+		err = checkPEMFile(cert, func(t string) bool { return t == "CERTIFICATE" }, "certificate")
+	case !keyOnce:
+		err = checkPEMFile(key, func(t string) bool {
+			return t == "PRIVATE KEY" || strings.HasSuffix(t, " PRIVATE KEY")
+		}, "private key")
 	}
-	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+	if err != nil {
 		return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
 	}
 	return nil
+}
+
+// checkPEMFile reads name and returns an error when it cannot, or when no
+// PEM block in it has a type that kind accepts, as tls.X509KeyPair asks.
+func checkPEMFile(name string, kind func(string) bool, what string) error {
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			return fmt.Errorf("%s holds no %s PEM block", name, what)
+		}
+		if kind(block.Type) {
+			return nil
+		}
+	}
 }
 
 // readOnce reports whether one of names is there and is a named pipe, a

@@ -90,3 +90,64 @@ func TestPairInAPipeIsLeftToTheListener(t *testing.T) {
 	}
 	require.NoError(t, <-written)
 }
+
+// When the key is a pipe, the certificate is still read alone, and one
+// that fails to load stops the start, without opening the pipe.
+func TestCertificateBesideAPipeKeyIsChecked(t *testing.T) {
+	tests := []struct {
+		name string
+		// cert returns the --tls-certificate path, written into dir.
+		cert func(t *testing.T, dir string) string
+		want string
+	}{
+		{
+			name: "a directory",
+			cert: func(t *testing.T, dir string) string { return dir },
+			want: "is a directory",
+		},
+		{
+			name: "a file with no certificate in it",
+			cert: func(t *testing.T, dir string) string {
+				name := filepath.Join(dir, "bad.crt")
+				writeFile(t, name, "not a certificate\n")
+				return name
+			},
+			want: "holds no certificate PEM block",
+		},
+		{
+			name: "a file that is not there",
+			cert: func(_ *testing.T, dir string) string { return filepath.Join(dir, "missing.crt") },
+			want: "no such file or directory",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keepCertGlobals(t)
+			for _, name := range []string{"TLS_CERTIFICATE", "TLS_PRIVATE_KEY"} {
+				t.Setenv(name, "")
+				require.NoError(t, os.Unsetenv(name))
+			}
+			dir := t.TempDir()
+			pipe := filepath.Join(dir, "key.pipe")
+			require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+			cert := tt.cert(t, dir)
+
+			err := loadAllCerts(serverContext(t, map[string]string{
+				"certs-dir":       filepath.Join(dir, "certs"),
+				"tls-certificate": cert,
+				"tls-key":         pipe,
+			}))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unable to load TLS certificate '")
+			assert.Contains(t, err.Error(), tt.want)
+
+			server := &api.Server{}
+			_, err = flags.NewParser(server, flags.None).ParseArgs([]string{"--tls-certificate", cert, "--tls-key", pipe})
+			require.NoError(t, err)
+			server.EnabledListeners = []string{"http", "https"}
+			err = checkListenerPair(server)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
