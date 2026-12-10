@@ -483,7 +483,9 @@ func TestLoadAllCertsReadsDomainDirectoriesOnlyWithItsOwnPair(t *testing.T) {
 }
 
 // The checks of the pair files stop nothing that loads: a pair whose files
-// are symbolic links that can be followed, and one in a domain directory.
+// are symbolic links that can be followed, one in a domain directory, and
+// --tls-certificate and --tls-key in double quotes, which the HTTPS
+// listener's parser removes.
 // As before, a domain directory that may not be searched is skipped, and so
 // is a public.crt without a private.key beside it, whatever it is.
 func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
@@ -520,6 +522,19 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 				return nil
 			},
 			wantCerts: 0,
+		},
+		{
+			name: "a valid pair, and --tls-certificate and --tls-key in double quotes, as go-flags reads them",
+			setup: func(t *testing.T, dir string) map[string]string {
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				other := t.TempDir()
+				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+				return map[string]string{
+					"tls-certificate": `"` + filepath.Join(other, "tls.crt") + `"`,
+					"tls-key":         `"` + filepath.Join(other, "tls.key") + `"`,
+				}
+			},
+			wantCerts: 2,
 		},
 		{
 			name: "a valid pair, and a domain directory that may not be searched",

@@ -30,7 +30,8 @@ import (
 // values that the listener's parser gives: a flag given empty stays empty,
 // an environment variable stands in for a flag that is not given, and quotes
 // around a path are removed. It loads nothing when the listener is not
-// enabled.
+// enabled, or when a path is there and is not a file, which can be read once
+// only.
 func TestCheckListenerPair(t *testing.T) {
 	tests := []struct {
 		name string
@@ -85,6 +86,16 @@ func TestCheckListenerPair(t *testing.T) {
 				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
 				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "tls.key"))
 				return []string{"--tls-certificate", `"` + filepath.Join(dir, "tls.crt") + `"`}
+			},
+			https: true,
+		},
+		{
+			name: "TLS_CERTIFICATE naming a directory, left to the listener",
+			setup: func(t *testing.T, dir string) []string {
+				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+				t.Setenv("TLS_CERTIFICATE", dir)
+				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "tls.key"))
+				return nil
 			},
 			https: true,
 		},
