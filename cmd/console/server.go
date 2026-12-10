@@ -202,14 +202,18 @@ func loadAllCerts(ctx *cli.Context) error {
 		swaggerServerCertificateKey := unquoteFlag(rawCertificateKey)
 		swaggerServerCACertificate := ctx.String("tls-ca")
 		// load tls cert and key from swagger server tls-certificate and tls-key flags
-		if swaggerServerCertificate != "" && swaggerServerCertificateKey != "" {
+		// The values as given decide, as on the base: a value of two double
+		// quotes alone is empty without them, and was not on the base.
+		if rawCertificate != "" && rawCertificateKey != "" {
 			// The HTTPS listener loads the pair with tls.LoadX509KeyPair, and
 			// the manager, when there is one, with certs.LoadX509KeyPair in
 			// AddCertificate. The pair is loaded here as the listener loads
 			// it, so that one that fails to load stops the start also when
 			// the manager is nil and AddCertificate loads nothing.
-			if err = loadListenerPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
-				return err
+			if swaggerServerCertificate != "" && swaggerServerCertificateKey != "" {
+				if err = loadListenerPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+					return err
+				}
 			}
 			// The manager and the public certificates get the values as they
 			// were given, quotes and all, as on the base. A quoted value names
@@ -420,8 +424,8 @@ func checkCertificateFile(name string) error {
 // the HTTPS listener is not started without a certificate, or could serve a
 // chain that lacks the block, since the PEM decoder skips a block that it
 // cannot decode when another follows. Text after the blocks, and blocks of
-// another type, leave it on HTTP as on the base, as does a certificate
-// given in quotes.
+// another type, do not stop it; text after the blocks leaves it on HTTP as
+// on the base, as does a certificate given in quotes.
 func loadFlagPublicCerts(name string, quoted bool) error {
 	data, err := os.ReadFile(name)
 	if err != nil {
@@ -464,8 +468,9 @@ func parsePublicCerts(data []byte, name string) ([]*x509.Certificate, error) {
 // data, intermediates too, and returns an error for one that cannot be
 // decoded or parsed. A block starts, as encoding/pem reads it, at a line
 // that is "-----BEGIN CERTIFICATE-----" and ends at the next line that
-// starts with "-----END ". Blocks of other types, and text around the
-// blocks, are skipped, even text that names a PEM marker inside a line.
+// starts with "-----END ", with no other "-----BEGIN " line before it.
+// Blocks of other types, and text around the blocks, are skipped, even
+// text that names a PEM marker inside a line.
 func checkCertificateBlocks(data []byte) error {
 	const begin, end = "-----BEGIN CERTIFICATE-----", "\n-----END "
 	for len(data) > 0 {
@@ -482,6 +487,11 @@ func checkCertificateBlocks(data []byte) error {
 			} else {
 				blockEnd = len(data)
 			}
+		}
+		// A block with no end line of its own runs into the next one, which
+		// encoding/pem would then read in its place.
+		if bytes.Contains(data[len(line):blockEnd], []byte("\n-----BEGIN ")) {
+			return errors.New("it holds a certificate block that cannot be decoded")
 		}
 		block, _ := pem.Decode(data[:blockEnd])
 		if block == nil || block.Type != "CERTIFICATE" {

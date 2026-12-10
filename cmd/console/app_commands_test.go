@@ -585,6 +585,7 @@ func TestLoadAllCertsWithAChainThatDoesNotParse(t *testing.T) {
 	intermediates := map[string]string{
 		"DER that does not parse":     "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
 		"base64 that does not decode": "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+		"no end line":                 "-----BEGIN CERTIFICATE-----\nAAAA\n",
 	}
 	for what, intermediate := range intermediates {
 		for _, before := range []bool{false, true} {
@@ -641,4 +642,37 @@ func testChainThatDoesNotParse(t *testing.T, intermediate string, before, withPa
 	}
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
+}
+
+// A value given in double quotes beside a pair of the certs directory is
+// logged and the rest is not loaded, as on the base, which returned the
+// manager's error: --tls-ca is left out also when the value is two double
+// quotes alone, which is empty without them.
+func TestQuotedValueBesideAPairLeavesTheCAOut(t *testing.T) {
+	for _, key := range []string{`""`, "quoted", "unquoted"} {
+		t.Run(key, func(t *testing.T) {
+			keepCertGlobals(t)
+			dir := t.TempDir()
+			writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+			other := t.TempDir()
+			certFile, keyFile := filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key")
+			writePair(t, certFile, keyFile)
+			caFile := filepath.Join(other, "ca.crt")
+			ca := writePair(t, caFile, filepath.Join(other, "ca.key"))
+			keyFlag := map[string]string{`""`: `""`, "quoted": `"` + keyFile + `"`, "unquoted": keyFile}[key]
+
+			require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+				"certs-dir":       dir,
+				"tls-certificate": certFile,
+				"tls-key":         keyFlag,
+				"tls-ca":          caFile,
+			})))
+			_, err := ca.Verify(x509.VerifyOptions{Roots: api.GlobalRootCAs})
+			if key == "unquoted" {
+				require.NoError(t, err, "the control case loads --tls-ca")
+				return
+			}
+			require.Error(t, err, "--tls-ca was loaded")
+		})
+	}
 }
