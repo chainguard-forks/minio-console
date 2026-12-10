@@ -142,8 +142,9 @@ func getLoginResponse(params authApi.LoginParams) (*models.LoginResponse, *Coded
 	sessionID, err := login(consoleCreds, sf)
 	if err != nil {
 		if isTLSCertificateError(err) {
-			// One error, so that the log line carries both the message and the reason.
-			return nil, ErrorWithContext(ctx, fmt.Errorf("%w: %w", ErrLoginTLSCertificate, err))
+			// One error, so that the log line carries the message, the reason and
+			// the advice, which is too long for the login page's error bar.
+			return nil, ErrorWithContext(ctx, fmt.Errorf("%w: %w; give the console the CA certificate that signed the certificate of MinIO", ErrLoginTLSCertificate, err))
 		}
 		if xnet.IsNetworkOrHostDown(err, true) {
 			return nil, ErrorWithContext(ctx, ErrNetworkError)
