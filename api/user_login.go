@@ -18,6 +18,8 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -137,6 +139,9 @@ func getLoginResponse(params authApi.LoginParams) (*models.LoginResponse, *Coded
 	}
 	sessionID, err := login(consoleCreds, sf)
 	if err != nil {
+		if isTLSCertificateError(err) {
+			return nil, ErrorWithContext(ctx, err, ErrLoginTLSCertificate)
+		}
 		if xnet.IsNetworkOrHostDown(err, true) {
 			return nil, ErrorWithContext(ctx, ErrNetworkError)
 		}
@@ -147,6 +152,15 @@ func getLoginResponse(params authApi.LoginParams) (*models.LoginResponse, *Coded
 		SessionID: *sessionID,
 	}
 	return loginResponse, nil
+}
+
+// isTLSCertificateError reports whether err says that the TLS client verified
+// the certificate of the server it called and refused it, for example because
+// no CA certificate that it trusts has signed it, because it does not name the
+// host, or because it has expired.
+func isTLSCertificateError(err error) bool {
+	var verificationError *tls.CertificateVerificationError
+	return errors.As(err, &verificationError)
 }
 
 // isKubernetes returns true if minio is running in kubernetes.

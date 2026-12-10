@@ -73,6 +73,7 @@ var (
 	ErrLoginNotAllowed                  = errors.New("login not allowed")
 	ErrHealthReportFail                 = errors.New("failure to generate Health report")
 	ErrNetworkError                     = errors.New("unable to login due to network error")
+	ErrLoginTLSCertificate              = errors.New("unable to login: the console did not accept the TLS certificate of the MinIO server; give the console the CA certificate that signed it, or see CONSOLE_OUTBOUND_TLS_VERIFY")
 )
 
 type CodedAPIError struct {
@@ -125,6 +126,12 @@ func ErrorWithContext(ctx context.Context, err ...interface{}) *CodedAPIError {
 				detailedMessage = ""
 				errorCode = 401
 				errorMessage = err1.Error()
+			}
+			// If the last error is ErrLoginTLSCertificate, the login failed because
+			// the console did not accept the TLS certificate of the MinIO server
+			if errors.Is(lastError, ErrLoginTLSCertificate) {
+				detailedMessage = ""
+				errorCode = 503
 			}
 			if strings.Contains(err1.Error(), ErrLoginNotAllowed.Error()) {
 				detailedMessage = ""

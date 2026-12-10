@@ -223,7 +223,9 @@ those of the system is therefore given together with them, for example
 `SSL_CERT_DIR=/etc/ssl/certs:/etc/ssl/extra-ca`.
 
 When verification is on and `console server` refuses the certificate of MinIO, it answers a login with an access key and a secret key with
-`invalid login`, and it logs the reason, for example `x509: certificate signed by unknown authority`. When it refuses
+HTTP status 503 and the message `unable to login: the console did not accept the TLS certificate of the MinIO server;
+give the console the CA certificate that signed it, or see CONSOLE_OUTBOUND_TLS_VERIFY`, which the login page shows.
+It logs the reason, for example `x509: certificate signed by unknown authority`. When it refuses
 the certificate of an enabled log or audit webhook, it does not start.
 
 ### Turn verification off

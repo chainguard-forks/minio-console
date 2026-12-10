@@ -18,16 +18,22 @@ package api
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
+	authApi "github.com/minio/console/api/operations/auth"
+	"github.com/minio/console/models"
 	"github.com/minio/madmin-go/v3"
 
 	iampolicy "github.com/minio/pkg/v3/policy"
 
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Define a mock struct of ConsoleCredentialsI interface implementation
@@ -114,6 +120,75 @@ func Test_getAccountInfo(t *testing.T) {
 					t.Errorf("getAccountInfo() got = %v, want %v", got, tt.want)
 				}
 			}
+		})
+	}
+}
+
+// loginTo sends a login with an access key and a secret key to the MinIO
+// server at minioURL, through GlobalTransport as it is configured now.
+func loginTo(t *testing.T, minioURL string) *CodedAPIError {
+	t.Helper()
+	t.Setenv(ConsoleMinIOServer, minioURL)
+	req, err := http.NewRequest(http.MethodPost, "/api/v1/login", nil)
+	require.NoError(t, err)
+	response, apiErr := getLoginResponse(authApi.LoginParams{
+		HTTPRequest: req,
+		Body:        &models.LoginRequest{AccessKey: "accessKey", SecretKey: "secretKey"},
+	})
+	require.Nil(t, response)
+	require.NotNil(t, apiErr)
+	return apiErr
+}
+
+// A login that fails because the console refuses the TLS certificate of the
+// MinIO server answers 503 with ErrLoginTLSCertificate, and not 401 with
+// "invalid login". The tests of api/tls_test.go check that GlobalTransport
+// refuses these certificates; this one checks what the login answers.
+func TestGetLoginResponseCertificateRefused(t *testing.T) {
+	servers := map[string]func(t *testing.T) (*httptest.Server, *x509.CertPool){
+		"no trusted CA signed it": func(t *testing.T) (*httptest.Server, *x509.CertPool) {
+			return newTLSServer(t), poolOf()
+		},
+		"it does not name the host": func(t *testing.T) (*httptest.Server, *x509.CertPool) {
+			srv := newTLSServerNaming(t, "minio.invalid")
+			return srv, poolOf(srv.Certificate())
+		},
+		"it has expired": func(t *testing.T) (*httptest.Server, *x509.CertPool) {
+			srv := newTLSServerExpired(t)
+			return srv, poolOf(srv.Certificate())
+		},
+	}
+	for name, server := range servers {
+		t.Run(name, func(t *testing.T) {
+			srv, rootCAs := server(t)
+			require.NoError(t, configureGlobalTransportTLS(t, notSet, rootCAs))
+
+			apiErr := loginTo(t, srv.URL)
+			assert.Equal(t, 503, apiErr.Code)
+			assert.Equal(t, ErrLoginTLSCertificate.Error(), apiErr.APIError.Message)
+			assert.Empty(t, apiErr.APIError.DetailedMessage)
+		})
+	}
+}
+
+// A login that fails for a reason other than the TLS certificate still
+// answers "invalid login": here the console accepts the certificate, and the
+// server answers with no credentials.
+func TestGetLoginResponseCertificateAccepted(t *testing.T) {
+	trusted := newTLSServer(t)
+	for name, setup := range map[string]struct {
+		value   string
+		rootCAs *x509.CertPool
+	}{
+		"verification on, the CA trusted": {notSet, poolOf(trusted.Certificate())},
+		"verification off":                {"off", poolOf()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, configureGlobalTransportTLS(t, setup.value, setup.rootCAs))
+
+			apiErr := loginTo(t, trusted.URL)
+			assert.Equal(t, 401, apiErr.Code)
+			assert.Equal(t, ErrInvalidLogin.Error(), apiErr.APIError.Message)
 		})
 	}
 }
