@@ -18,10 +18,14 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/jessevdk/go-flags"
+	"github.com/minio/console/api"
 	"github.com/minio/console/pkg/certs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,4 +41,52 @@ func TestStartServerStopsOnCAsPathThatIsAPipe(t *testing.T) {
 	err := StartServer(serverContext(t, map[string]string{"certs-dir": dir}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is neither a file nor a directory")
+}
+
+// A pair that can be read once only, such as a pipe, is read by the
+// listener alone: neither loadAllCerts nor checkListenerPair opens it.
+func TestPairInAPipeIsLeftToTheListener(t *testing.T) {
+	keepCertGlobals(t)
+	for _, name := range []string{"TLS_CERTIFICATE", "TLS_PRIVATE_KEY"} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	key, err := os.ReadFile(keyFile)
+	require.NoError(t, err)
+	pipe := filepath.Join(dir, "key.pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+
+	// The writer's open blocks until a reader opens the pipe.
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(pipe, key, 0o600) }()
+
+	certsDir := filepath.Join(dir, "certs")
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       certsDir,
+		"tls-certificate": certFile,
+		"tls-key":         pipe,
+	})))
+
+	server := &api.Server{}
+	_, err = flags.NewParser(server, flags.None).ParseArgs([]string{"--tls-certificate", certFile, "--tls-key", pipe})
+	require.NoError(t, err)
+	server.EnabledListeners = []string{"http", "https"}
+	require.NoError(t, checkListenerPair(server))
+
+	// The key is still in the pipe for the listener.
+	read := make(chan []byte, 1)
+	go func() {
+		data, _ := os.ReadFile(pipe)
+		read <- data
+	}()
+	select {
+	case data := <-read:
+		assert.Equal(t, key, data)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the key was read from the pipe before the listener")
+	}
+	require.NoError(t, <-written)
 }

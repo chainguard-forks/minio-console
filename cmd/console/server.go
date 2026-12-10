@@ -201,8 +201,12 @@ func loadAllCerts(ctx *cli.Context) error {
 			// AddCertificate. The pair is loaded here as the listener loads
 			// it, so that one that fails to load stops the start also when
 			// the manager is nil and AddCertificate loads nothing.
-			if _, err = tls.LoadX509KeyPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
-				return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", swaggerServerCertificate, swaggerServerCertificateKey, err)
+			// A pair that can be read once only, such as a pipe, is left to
+			// the manager and the listener, which read it as on the base.
+			if !readOnce(swaggerServerCertificate, swaggerServerCertificateKey) {
+				if _, err = tls.LoadX509KeyPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+					return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", swaggerServerCertificate, swaggerServerCertificateKey, err)
+				}
 			}
 			if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
 				return err
@@ -356,17 +360,29 @@ func checkListenerPair(server *api.Server) error {
 	if cert == "" || key == "" {
 		return nil
 	}
-	// A path that is there and is not a file, such as a pipe, can be read
-	// once only, and is left to the listener.
-	for _, name := range []string{cert, key} {
-		if info, err := os.Stat(name); err == nil && !info.Mode().IsRegular() {
-			return nil
-		}
+	// A pair that can be read once only, such as a pipe, is left to the
+	// listener.
+	if readOnce(cert, key) {
+		return nil
 	}
 	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
 		return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
 	}
 	return nil
+}
+
+// readOnce reports whether one of names is there and is a named pipe, a
+// socket or a character device: what a load at startup could empty
+// before the listener reads it. A directory or a missing path is not one,
+// and its load fails as the listener's would.
+func readOnce(names ...string) bool {
+	for _, name := range names {
+		info, err := os.Stat(name)
+		if err == nil && info.Mode()&(os.ModeNamedPipe|os.ModeSocket|os.ModeCharDevice) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // unquoteFlag removes the double quotes around a flag's value as go-flags

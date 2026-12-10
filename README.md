@@ -221,9 +221,9 @@ finds in these places when it starts:
  - `public.crt` and `private.key` in one of its domain directories, such as `<dir>/example.com`, in the same way, when
    the certs directory has a pair of its own: without one, it does not read the domain directories;
  - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
-   the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When one
-   of the two comes from `TLS_CERTIFICATE` or `TLS_PRIVATE_KEY`, and one of them names a path that is there and is
-   not a file, such as a pipe, only the HTTPS listener loads the pair, once it starts;
+   the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
+   certificate or the key is a named pipe, a socket or a device, which can be read once only, the pair is read as
+   before, and when it fails to load, the HTTPS listener reports it once it starts;
  - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
    directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
    allowed to read.
