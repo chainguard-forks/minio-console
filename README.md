@@ -222,13 +222,14 @@ finds in these places when it starts:
    the certs directory has a pair of its own: without one, it does not read the domain directories;
  - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
    the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
-   certs directory gives it no certificate, each `CERTIFICATE` block in the `--tls-certificate` file, intermediates
-   too, must parse as well (for a pipe, see below), since without a certificate the HTTPS listener is not started;
-   text after the blocks leaves the console on HTTP alone, as before. A certificate or key that is a named pipe, a
-   socket or a character device can be read once only, and the console reads it only where earlier versions did. One
-   that fails to load may then be found only when the HTTPS listener starts, after the HTTP listener has started, and
-   the console stops there and logs `error serving API`. When only one of the two is such a path, the other must be
-   readable and hold a certificate or a private key in PEM form that can be parsed;
+   certs directory gives it no certificate, each certificate block in the `--tls-certificate` file, intermediates
+   too, must also decode and parse, since without a certificate the HTTPS listener is not started; text after the
+   blocks, blocks of another type, and a value given in double quotes leave the console on HTTP alone, as before. A
+   certificate or key that is a named pipe, a socket or a character device can be read once only, and the console
+   reads it only where earlier versions did. One that fails to load may then be found only when the HTTPS listener
+   starts, after the HTTP listener has started, and the console stops there and logs `error serving API`. When only
+   one of the two is such a path, the other must be readable and hold a certificate or a private key in PEM form that
+   can be parsed;
  - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
    directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
    allowed to read.

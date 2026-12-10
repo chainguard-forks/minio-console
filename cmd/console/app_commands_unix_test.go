@@ -209,7 +209,8 @@ func x25519Key(t *testing.T) string {
 
 // A pipe behind a quoted --tls-key, beside a pair of the certs directory,
 // is not read by the manager: the base gave it the quoted path, which named
-// no file, and the listener alone read the pipe.
+// no file, logged the manager's error and went on, and nothing read the pipe
+// before the listener.
 func TestQuotedPipeKeyIsLeftToTheListener(t *testing.T) {
 	keepCertGlobals(t)
 	dir := t.TempDir()
@@ -244,4 +245,75 @@ func TestQuotedPipeKeyIsLeftToTheListener(t *testing.T) {
 		t.Fatal("the key was read from the pipe before the listener")
 	}
 	require.NoError(t, <-written)
+}
+
+// A quoted pipe key beside a regular --tls-certificate, with no pair in the
+// certs directory, leaves the pipe unread, and the certificate still enables
+// the HTTPS listener, as on the base.
+func TestQuotedPipeKeyKeepsTheCertificate(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	key, err := os.ReadFile(keyFile)
+	require.NoError(t, err)
+	pipe := filepath.Join(dir, "key.pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(pipe, key, 0o600) }()
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": certFile,
+		"tls-key":         `"` + pipe + `"`,
+	})))
+	assert.Len(t, api.GlobalPublicCerts, 1)
+
+	read := make(chan []byte, 1)
+	go func() {
+		data, _ := os.ReadFile(pipe)
+		read <- data
+	}()
+	select {
+	case data := <-read:
+		assert.Equal(t, key, data)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the key was read from the pipe before the listener")
+	}
+	require.NoError(t, <-written)
+}
+
+// A pipe given as --tls-certificate is read once, where the base read it:
+// a certificate with text after it, which leaves the console on HTTP alone
+// as before, does not make the console wait for a second writer.
+func TestPipeCertificateIsReadOnce(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	cert, err := os.ReadFile(certFile)
+	require.NoError(t, err)
+	pipe := filepath.Join(dir, "cert.pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(pipe, append(cert, "a comment\n"...), 0o600) }()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- loadAllCerts(serverContext(t, map[string]string{
+			"certs-dir":       filepath.Join(dir, "certs"),
+			"tls-certificate": pipe,
+			"tls-key":         keyFile,
+		}))
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("loadAllCerts waits on the certificate pipe")
+	}
+	require.NoError(t, <-written)
+	assert.Empty(t, api.GlobalPublicCerts)
 }

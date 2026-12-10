@@ -535,7 +535,9 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 					"tls-key":         `"` + filepath.Join(other, "tls.key") + `"`,
 				}
 			},
-			wantCerts: 2,
+			// As on the base, a quoted value names no file for the manager
+			// and the public certificates: only the listener loads the pair.
+			wantCerts: 1,
 		},
 		{
 			name: "a valid pair, and a domain directory that may not be searched",
@@ -569,32 +571,43 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 // certs directory gives no certificate, since the HTTPS listener would not
 // be started; beside a pair of the certs directory it is left as before.
 func TestLoadAllCertsWithAChainThatDoesNotParse(t *testing.T) {
-	for _, withPair := range []bool{false, true} {
-		t.Run(fmt.Sprintf("pair in the certs directory: %v", withPair), func(t *testing.T) {
-			keepCertGlobals(t)
-			dir := t.TempDir()
-			certsDir := filepath.Join(dir, "certs")
-			require.NoError(t, os.Mkdir(certsDir, 0o700))
-			if withPair {
-				writePair(t, filepath.Join(certsDir, "public.crt"), filepath.Join(certsDir, "private.key"))
-			}
-			certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-			writePair(t, certFile, keyFile)
-			leaf, err := os.ReadFile(certFile)
-			require.NoError(t, err)
-			writeFile(t, certFile, string(leaf)+"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
-
-			err = loadAllCerts(serverContext(t, map[string]string{
-				"certs-dir":       certsDir,
-				"tls-certificate": certFile,
-				"tls-key":         keyFile,
-			}))
-			if withPair {
-				require.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
-		})
+	intermediates := map[string]string{
+		"DER that does not parse":     "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+		"base64 that does not decode": "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
 	}
+	for what, intermediate := range intermediates {
+		for _, withPair := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, pair in the certs directory: %v", what, withPair), func(t *testing.T) {
+				testChainThatDoesNotParse(t, intermediate, withPair)
+			})
+		}
+	}
+}
+
+func testChainThatDoesNotParse(t *testing.T, intermediate string, withPair bool) {
+	t.Helper()
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	certsDir := filepath.Join(dir, "certs")
+	require.NoError(t, os.Mkdir(certsDir, 0o700))
+	if withPair {
+		writePair(t, filepath.Join(certsDir, "public.crt"), filepath.Join(certsDir, "private.key"))
+	}
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	leaf, err := os.ReadFile(certFile)
+	require.NoError(t, err)
+	writeFile(t, certFile, string(leaf)+intermediate)
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       certsDir,
+		"tls-certificate": certFile,
+		"tls-key":         keyFile,
+	}))
+	if withPair {
+		require.NoError(t, err)
+		return
+	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
 }

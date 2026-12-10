@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -210,29 +211,19 @@ func loadAllCerts(ctx *cli.Context) error {
 			if err = loadListenerPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
 				return err
 			}
-			// The base gave the manager and the parse below the values as
-			// they were, quotes and all, and a quoted path named no file. A
-			// pipe behind such a path was read by the listener alone, and
-			// still is.
+			// The manager and the public certificates get the values as they
+			// were given, quotes and all, as on the base. A quoted value names
+			// no file there: the base logged the manager's error and went on,
+			// and the listener, whose parser removes the quotes, loads the
+			// pair checked above.
 			quoted := rawCertificate != swaggerServerCertificate || rawCertificateKey != swaggerServerCertificateKey
-			if !quoted || !readOnce(swaggerServerCertificate, swaggerServerCertificateKey) {
-				if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+			if err = api.GlobalTLSCertsManager.AddCertificate(rawCertificate, rawCertificateKey); err != nil {
+				if !quoted {
 					return err
 				}
-				x509Certs, err := certs.ParsePublicCertFile(swaggerServerCertificate)
-				switch {
-				case err == nil:
-					api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
-				case len(api.GlobalPublicCerts) == 0:
-					// The HTTPS listener is enabled only when a certificate
-					// was parsed. Without one from the certs directory, a
-					// CERTIFICATE block that does not parse would leave the
-					// console on HTTP alone, without a word. Text after the
-					// blocks leaves it on HTTP as on the base.
-					if err = checkCertificateBlocks(swaggerServerCertificate); err != nil {
-						return fmt.Errorf("unable to load TLS certificate '%s': %w", swaggerServerCertificate, err)
-					}
-				}
+				api.LogError("Unable to add the TLS certificate given in quotes to the certificates manager: %v", err)
+			} else if err = loadFlagPublicCerts(rawCertificate, quoted); err != nil {
+				return err
 			}
 		}
 
@@ -414,22 +405,73 @@ func checkCertificateFile(name string) error {
 	return err
 }
 
-// checkCertificateBlocks reads name and parses each of its CERTIFICATE
-// blocks, intermediates too. Other blocks and text around them are skipped.
-func checkCertificateBlocks(name string) error {
+// loadFlagPublicCerts adds the certificates of the --tls-certificate file
+// to the console's public certificates, as certs.ParsePublicCertFile parses
+// them, and reads the file once, where the base read it. A file it cannot
+// read or parse is left out as on the base, with one exception: when the
+// certs directory gave no certificate, the HTTPS listener is not started
+// without one from this file, so a certificate block in it that cannot be
+// decoded or parsed stops the start instead of leaving the console on HTTP
+// alone without a word. Text after the blocks, and blocks of another type,
+// leave it on HTTP as on the base, as does a value given in quotes.
+func loadFlagPublicCerts(name string, quoted bool) error {
 	data, err := os.ReadFile(name)
 	if err != nil {
-		return err
+		return nil
 	}
-	for {
+	if x509Certs, err := parsePublicCerts(data, name); err == nil {
+		api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
+		return nil
+	}
+	if len(api.GlobalPublicCerts) > 0 || quoted {
+		return nil
+	}
+	if err = checkCertificateBlocks(data); err != nil {
+		return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
+	}
+	return nil
+}
+
+// parsePublicCerts parses data as certs.ParsePublicCertFile parses the
+// contents of the file name.
+func parsePublicCerts(data []byte, name string) ([]*x509.Certificate, error) {
+	var x509Certs []*x509.Certificate
+	current := bytes.TrimSpace(data)
+	for len(current) > 0 {
 		var block *pem.Block
-		if block, data = pem.Decode(data); block == nil {
+		if block, current = pem.Decode(current); block == nil {
+			return nil, fmt.Errorf("could not read PEM block from file %s", name)
+		}
+		x509Cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		x509Certs = append(x509Certs, x509Cert)
+	}
+	if len(x509Certs) == 0 {
+		return nil, fmt.Errorf("empty public certificate file %s", name)
+	}
+	return x509Certs, nil
+}
+
+// checkCertificateBlocks parses each CERTIFICATE block of data,
+// intermediates too, and returns an error for one that does not parse, or
+// for a PEM block that cannot be decoded at all. Blocks of other types and
+// text around the blocks are skipped.
+func checkCertificateBlocks(data []byte) error {
+	for {
+		block, rest := pem.Decode(data)
+		if block == nil {
+			if bytes.Contains(data, []byte("-----BEGIN ")) {
+				return errors.New("it holds a PEM block that cannot be decoded")
+			}
 			return nil
 		}
+		data = rest
 		if block.Type != "CERTIFICATE" {
 			continue
 		}
-		if _, err = x509.ParseCertificate(block.Bytes); err != nil {
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
 			return err
 		}
 	}
