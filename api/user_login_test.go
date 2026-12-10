@@ -18,10 +18,14 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"testing"
 
@@ -190,5 +194,34 @@ func TestGetLoginResponseCertificateAccepted(t *testing.T) {
 			assert.Equal(t, 401, apiErr.Code)
 			assert.Equal(t, ErrInvalidLogin.Error(), apiErr.APIError.Message)
 		})
+	}
+}
+
+// Go reports a refused certificate of an HTTPS proxy as a "proxyconnect"
+// error. That is not the certificate of the MinIO server, so the login keeps
+// the answer it had for it.
+func TestIsTLSCertificateErrorProxy(t *testing.T) {
+	refused := &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
+	server := &url.Error{Op: "Post", URL: "https://minio:9000/", Err: refused}
+	proxy := &url.Error{Op: "Post", URL: "https://minio:9000/", Err: &net.OpError{Op: "proxyconnect", Net: "tcp", Err: refused}}
+	assert.True(t, isTLSCertificateError(server))
+	assert.False(t, isTLSCertificateError(proxy))
+	assert.False(t, isTLSCertificateError(errors.New("x509: certificate signed by unknown authority")))
+}
+
+// The text of a certificate error names the certificate, and other checks of
+// ErrorWithContext look for words in the text. Whatever the text says, the
+// answer to a refused certificate is 503 with ErrLoginTLSCertificate.
+func TestErrorWithContextLoginTLSCertificate(t *testing.T) {
+	for _, reason := range []string{
+		"x509: certificate signed by unknown authority",
+		`x509: certificate signed by unknown authority (possibly because of "crypto/rsa: verification error" while trying to verify candidate authority certificate "login not allowed")`,
+		`x509: certificate signed by unknown authority (possibly because of "crypto/rsa: verification error" while trying to verify candidate authority certificate "Access Denied")`,
+		"x509: certificate is valid for invalid login, not minio",
+	} {
+		apiErr := ErrorWithContext(context.Background(), fmt.Errorf("%w: %w", ErrLoginTLSCertificate, errors.New(reason)))
+		assert.Equal(t, 503, apiErr.Code, reason)
+		assert.Equal(t, ErrLoginTLSCertificate.Error(), apiErr.APIError.Message, reason)
+		assert.Empty(t, apiErr.APIError.DetailedMessage, reason)
 	}
 }

@@ -222,10 +222,13 @@ directories, separated by `:`, that are read instead of the system's directories
 those of the system is therefore given together with them, for example
 `SSL_CERT_DIR=/etc/ssl/certs:/etc/ssl/extra-ca`.
 
-When verification is on and `console server` refuses the certificate of MinIO, it answers a login with an access key and a secret key with
-HTTP status 503 and the message `unable to login: the console did not accept the TLS certificate of the MinIO server;
-give the console the CA certificate that signed it, or see CONSOLE_OUTBOUND_TLS_VERIFY`, which the login page shows.
-It logs the reason, for example `x509: certificate signed by unknown authority`. When it refuses
+When verification is on and the certificate of MinIO fails the verification, for example because none of these
+certificates has signed it, because it does not name the host or because it has expired, `console server` answers a login with an access key and a secret key
+with HTTP status 503 and the message `unable to login: the console did not accept the TLS certificate of the MinIO
+server; give the console the CA certificate that signed it, or see CONSOLE_OUTBOUND_TLS_VERIFY`, which the login page
+shows. It logs that message with the reason, for example `x509: certificate signed by unknown authority`. A certificate
+that Go's TLS client refuses before it verifies it, for example one whose key is larger than the sizes it accepts, gets
+`invalid login`, and a refused certificate of an HTTPS proxy gets `unable to login due to network error`. When it refuses
 the certificate of an enabled log or audit webhook, it does not start.
 
 ### Turn verification off

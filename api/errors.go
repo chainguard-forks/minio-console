@@ -127,12 +127,6 @@ func ErrorWithContext(ctx context.Context, err ...interface{}) *CodedAPIError {
 				errorCode = 401
 				errorMessage = err1.Error()
 			}
-			// If the last error is ErrLoginTLSCertificate, the login failed because
-			// the console did not accept the TLS certificate of the MinIO server
-			if errors.Is(lastError, ErrLoginTLSCertificate) {
-				detailedMessage = ""
-				errorCode = 503
-			}
 			if strings.Contains(err1.Error(), ErrLoginNotAllowed.Error()) {
 				detailedMessage = ""
 				errorCode = 400
@@ -265,6 +259,14 @@ func ErrorWithContext(ctx context.Context, err ...interface{}) *CodedAPIError {
 				errorMessage = "Bucket already exists"
 			}
 
+			// The login failed because the console did not accept the TLS certificate
+			// of the MinIO server. This comes last: the text of the certificate
+			// error, which names the certificate, must not change the answer.
+			if errors.Is(err1, ErrLoginTLSCertificate) {
+				detailedMessage = ""
+				errorCode = 503
+				errorMessage = ErrLoginTLSCertificate.Error()
+			}
 			LogError("ErrorWithContext:%v", err...)
 			LogIf(ctx, err1, err...)
 		}
