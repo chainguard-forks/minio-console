@@ -18,9 +18,7 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -507,7 +505,7 @@ func checkCertificateBlocks(data []byte) error {
 
 // checkKeyFile reads name and parses its first private key block in the
 // forms that tls.X509KeyPair accepts: PKCS #1, PKCS #8 and SEC 1, and in
-// PKCS #8 only the RSA, ECDSA and Ed25519 keys that it accepts.
+// PKCS #8 only the keys that sign, which are the ones it accepts.
 func checkKeyFile(name string) error {
 	block, err := firstPEMBlock(name, func(t string) bool {
 		return t == "PRIVATE KEY" || strings.HasSuffix(t, " PRIVATE KEY")
@@ -519,8 +517,9 @@ func checkKeyFile(name string) error {
 		return nil
 	}
 	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		switch key.(type) {
-		case *rsa.PrivateKey, *ecdsa.PrivateKey, ed25519.PrivateKey:
+		// tls.X509KeyPair takes the PKCS #8 keys that sign: RSA, ECDSA and
+		// Ed25519, and ML-DSA with Go 1.27. An X25519 key does not sign.
+		if _, ok := key.(crypto.Signer); ok {
 			return nil
 		}
 		return fmt.Errorf("%s holds a private key of a type TLS does not use", name)
