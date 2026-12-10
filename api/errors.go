@@ -73,6 +73,7 @@ var (
 	ErrLoginNotAllowed                  = errors.New("login not allowed")
 	ErrHealthReportFail                 = errors.New("failure to generate Health report")
 	ErrNetworkError                     = errors.New("unable to login due to network error")
+	ErrLoginTLSCertificate              = errors.New("unable to login: MinIO TLS certificate not accepted, see CONSOLE_OUTBOUND_TLS_VERIFY")
 )
 
 type CodedAPIError struct {
@@ -258,6 +259,14 @@ func ErrorWithContext(ctx context.Context, err ...interface{}) *CodedAPIError {
 				errorMessage = "Bucket already exists"
 			}
 
+			// The login failed because the console did not accept the TLS certificate
+			// of the MinIO server. This comes last: the text of the certificate
+			// error, which names the certificate, must not change the answer.
+			if errors.Is(err1, ErrLoginTLSCertificate) {
+				detailedMessage = ""
+				errorCode = 503
+				errorMessage = ErrLoginTLSCertificate.Error()
+			}
 			LogError("ErrorWithContext:%v", err...)
 			LogIf(ctx, err1, err...)
 		}

@@ -18,6 +18,10 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 
@@ -137,6 +141,11 @@ func getLoginResponse(params authApi.LoginParams) (*models.LoginResponse, *Coded
 	}
 	sessionID, err := login(consoleCreds, sf)
 	if err != nil {
+		if isTLSCertificateError(err) {
+			// One error, so that the log line carries the message, the reason and
+			// the advice, which is too long for the login page's error bar.
+			return nil, ErrorWithContext(ctx, fmt.Errorf("%w: %w; give the console the CA certificate that signed the certificate of MinIO", ErrLoginTLSCertificate, err))
+		}
 		if xnet.IsNetworkOrHostDown(err, true) {
 			return nil, ErrorWithContext(ctx, ErrNetworkError)
 		}
@@ -147,6 +156,21 @@ func getLoginResponse(params authApi.LoginParams) (*models.LoginResponse, *Coded
 		SessionID: *sessionID,
 	}
 	return loginResponse, nil
+}
+
+// isTLSCertificateError reports whether err says that the TLS client verified
+// the certificate of the server it called and refused it, for example because
+// no CA certificate that it trusts has signed it, because it does not name the
+// host, or because it has expired. A refused certificate of an HTTPS proxy does
+// not count: Go reports it as a "proxyconnect" error, and it is not the
+// certificate of the server.
+func isTLSCertificateError(err error) bool {
+	var opError *net.OpError
+	if errors.As(err, &opError) && opError.Op == "proxyconnect" {
+		return false
+	}
+	var verificationError *tls.CertificateVerificationError
+	return errors.As(err, &verificationError)
 }
 
 // isKubernetes returns true if minio is running in kubernetes.
