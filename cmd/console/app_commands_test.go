@@ -676,3 +676,26 @@ func TestQuotedValueBesideAPairLeavesTheCAOut(t *testing.T) {
 		})
 	}
 }
+
+// A certificate block at the start of the file with space before it is
+// read by the parse of the public certificates, which trims the space, and
+// not by the listener: one that does not parse stops the start too.
+func TestLoadAllCertsWithAnIndentedFirstBlockThatDoesNotParse(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	leaf, err := os.ReadFile(certFile)
+	require.NoError(t, err)
+	writeFile(t, certFile, " -----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"+string(leaf))
+	_, err = tls.LoadX509KeyPair(certFile, keyFile)
+	require.NoError(t, err, "the listener skips the indented block")
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": certFile,
+		"tls-key":         keyFile,
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
+}

@@ -225,14 +225,15 @@ finds in these places when it starts:
    certs directory gives it no certificate, each certificate block in the `--tls-certificate` file, intermediates
    too, must also decode and parse; text after the blocks and blocks of another type do not stop it, and text after
    the blocks leaves the console on HTTP alone, as before. A value given in double quotes is loaded without them, as
-   the HTTPS listener loads it, when something is left. As before, though, a certificate given so adds no certificate
-   of its own, so that without one from the certs directory the console stays on HTTP alone; and when both flags are
-   given beside a pair in the certs directory, one given so is logged with `Unable to load certs`, and the console
-   goes on without loading `--tls-ca`. A certificate or key that is a named pipe, a socket or a character device can
-   be read once only, and the console reads it only where earlier versions did. One that fails to load may then be
-   found only when the HTTPS listener starts, after the HTTP listener has started, and the console stops there and
-   logs `error serving API`. When only one of the two is such a path, the other must be readable and hold a
-   certificate or a private key in PEM form that can be parsed;
+   the HTTPS listener loads it, when something is left. As before, though, the certificates manager and the list of
+   certificates that turns HTTPS on read the value with its quotes, which usually names no file. Then a certificate
+   given so adds none to that list, so that without one from the certs directory the console stays on HTTP alone; and
+   when both flags are given beside a pair in the certs directory, the manager's error is logged with
+   `Unable to load certs`, and the console goes on without loading `--tls-ca`. A certificate or key that is a named
+   pipe, a socket or a character device can be read once only, and the console reads it only where earlier versions
+   did. One that fails to load may then be found only when the HTTPS listener starts, after the HTTP listener has
+   started, and the console stops there and logs `error serving API`. When only one of the two is such a path, the
+   other must be readable and hold a certificate or a private key in PEM form that can be parsed;
  - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
    directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
    allowed to read.

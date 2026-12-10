@@ -430,7 +430,13 @@ func loadFlagPublicCerts(name string, quoted bool) error {
 		return nil
 	}
 	if len(api.GlobalPublicCerts) == 0 && !quoted {
-		if err = checkCertificateBlocks(data); err != nil {
+		// parsePublicCerts trims the space before the first block, and the
+		// listener does not: the check reads the file both ways, so that a
+		// block either of them reads is checked.
+		if err = checkCertificateBlocks(data); err == nil {
+			err = checkCertificateBlocks(bytes.TrimSpace(data))
+		}
+		if err != nil {
 			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
 		}
 	}
