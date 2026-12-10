@@ -214,13 +214,19 @@ finds in these places when it starts:
  - its own certificate: `public.crt` in `~/.console/certs` or in `<dir>`, when `private.key` is there too;
  - the file given with `--tls-ca`.
 
-When `public.crt` and `private.key` are in the certs directory or in one of its domain directories and fail to
-load, when the certificate and key given with `--tls-certificate` and `--tls-key` fail to load, or when reading the
-`CAs` directory fails for a reason other than a missing permission, `console server` logs `Unable to load certs` and
-does not start. When it cannot
-use the certs directory at all, for example because it cannot create its `CAs` directory, it logs
-`Unable to load certs, console runs without TLS certificates` and starts without a certificate of its own, trusting
-only the certificates of the system.
+`console server` does not start, and logs `Unable to load certs`, when one of these fails to load:
+
+ - `public.crt` and `private.key`, when both are in the certs directory or in one of its domain directories;
+ - the certificate and key given with `--tls-certificate` and `--tls-key`;
+ - the `CAs` path: when reading it fails for a reason other than a missing permission, or when it is a file with no
+   certificate in it.
+
+When it cannot create the certs directory for lack of permission, it logs `Unable to use certs directory` and loads
+the rest. When it cannot create the certs directory for another reason, for example because a part of its path is
+a file or the file system is read-only, or when `--certs-dir` is empty, it logs `Unable to load certs, console runs without TLS certificates`, starts
+without a certificate of its own, leaves out `--tls-certificate`, `--tls-key` and `--tls-ca`, and trusts only the
+certificates of the system. When it cannot create the `CAs` directory, it loads the rest, and logs
+`Unable to create certs CA directory` unless a missing permission was the reason.
 
 On Linux, `console server` reads the certificates of the system once, from the places that Go reads them from.
 `SSL_CERT_FILE` names a file that is read instead of the system's file, and `SSL_CERT_DIR` a list of

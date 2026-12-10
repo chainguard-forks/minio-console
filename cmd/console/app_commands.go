@@ -36,8 +36,11 @@ var appCmds = []cli.Command{
 
 // StartServer starts the console service
 func StartServer(ctx *cli.Context) error {
-	// A certificate or a CA that is there but fails to load stops the start:
-	// running on would leave out the CAs, and the console's own certificates.
+	// loadAllCerts returns an error when a certificate pair that it finds, in
+	// the certs directory or in --tls-certificate and --tls-key, fails to
+	// load, or when the CAs path fails to load (see there). That stops the
+	// start: running on would leave out the CAs, and the console's own
+	// certificates.
 	if err := loadAllCerts(ctx); err != nil {
 		api.LogError("Unable to load certs: %v", err)
 		return err

@@ -136,11 +136,21 @@ func loadAllCerts(ctx *cli.Context) error {
 		return nil
 	}
 
+	// NewConfigDirFromCtx does not report a certs directory that it could not
+	// create for lack of permission. Such a directory holds nothing to load,
+	// and the rest is loaded all the same.
+	if _, err = os.Stat(certs.GlobalCertsDir.Get()); err != nil {
+		api.LogError("Unable to use certs directory, console runs without its certificates: %v", err)
+	}
+
 	certs.GlobalCertsCADir = &certs.ConfigDir{Path: filepath.Join(certs.GlobalCertsDir.Get(), certs.CertsCADir)}
-	// check if certs and CAs directories exists or can be created
+	// The CAs directory is created when it can be. When it cannot, the
+	// certificates are loaded all the same: a CAs directory that is not there
+	// holds nothing to load. GetAllCertificatesAndCAs below fails when reading
+	// the CAs path fails for a reason other than a missing permission, or when
+	// the CAs path is a file with no certificate in it.
 	if err = certs.MkdirAllIgnorePerm(certs.GlobalCertsCADir.Get()); err != nil {
-		api.LogError("Unable to load certs, console runs without TLS certificates: unable to create certs CA directory at %s: failed with %v", certs.GlobalCertsCADir.Get(), err)
-		return nil
+		api.LogError("Unable to create certs CA directory at %s: %v", certs.GlobalCertsCADir.Get(), err)
 	}
 
 	// load the certificates and the CAs
@@ -156,13 +166,20 @@ func loadAllCerts(ctx *cli.Context) error {
 		swaggerServerCACertificate := ctx.String("tls-ca")
 		// load tls cert and key from swagger server tls-certificate and tls-key flags
 		if swaggerServerCertificate != "" && swaggerServerCertificateKey != "" {
+			// AddCertificate loads nothing when the certs directory holds no
+			// certificate, as the manager is then nil: the pair is loaded here
+			// so that one that fails to load stops the start in that case too.
+			if _, err = certs.LoadX509KeyPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+				return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", swaggerServerCertificate, swaggerServerCertificateKey, err)
+			}
 			if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
 				return err
 			}
 			x509Certs, err := certs.ParsePublicCertFile(swaggerServerCertificate)
-			if err == nil {
-				api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
+			if err != nil {
+				return fmt.Errorf("unable to load TLS certificate '%s': %w", swaggerServerCertificate, err)
 			}
+			api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
 		}
 
 		// load ca cert from swagger server tls-ca flag
