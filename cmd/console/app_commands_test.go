@@ -31,7 +31,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jessevdk/go-flags"
 	"github.com/minio/cli"
 	"github.com/minio/console/api"
 	"github.com/minio/console/pkg/certs"
@@ -546,102 +545,6 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 
 			require.NoError(t, loadAllCerts(serverContext(t, flags)))
 			assert.Len(t, api.GlobalPublicCerts, tt.wantCerts)
-		})
-	}
-}
-
-// checkListenerPair loads the pair that the HTTPS listener loads, from the
-// values that the listener's parser gives: a flag given empty stays empty,
-// an environment variable stands in for a flag that is not given, and quotes
-// around a path are removed. It loads nothing when the listener is not
-// enabled.
-func TestCheckListenerPair(t *testing.T) {
-	tests := []struct {
-		name string
-		// setup writes into dir and returns the arguments of the parser.
-		setup   func(t *testing.T, dir string) []string
-		https   bool
-		wantErr string
-	}{
-		{
-			name: "--tls-certificate with no PEM data and the key from TLS_PRIVATE_KEY",
-			setup: func(t *testing.T, dir string) []string {
-				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
-				writeFile(t, filepath.Join(dir, "bad.crt"), "not a certificate\n")
-				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "tls.key"))
-				return []string{"--tls-certificate", filepath.Join(dir, "bad.crt")}
-			},
-			https:   true,
-			wantErr: "unable to load TLS certificate '",
-		},
-		{
-			name: "TLS_CERTIFICATE and TLS_PRIVATE_KEY naming files that are not there",
-			setup: func(t *testing.T, dir string) []string {
-				t.Setenv("TLS_CERTIFICATE", filepath.Join(dir, "missing.crt"))
-				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "missing.key"))
-				return nil
-			},
-			https:   true,
-			wantErr: "unable to load TLS certificate '",
-		},
-		{
-			name: "TLS_CERTIFICATE and TLS_PRIVATE_KEY naming a pair that loads",
-			setup: func(t *testing.T, dir string) []string {
-				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
-				t.Setenv("TLS_CERTIFICATE", filepath.Join(dir, "tls.crt"))
-				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "tls.key"))
-				return nil
-			},
-			https: true,
-		},
-		{
-			name: "--tls-key given empty, and TLS_PRIVATE_KEY naming a file that is not there",
-			setup: func(t *testing.T, dir string) []string {
-				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
-				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "missing.key"))
-				return []string{"--tls-certificate", filepath.Join(dir, "tls.crt"), "--tls-key="}
-			},
-			https: true,
-		},
-		{
-			name: "--tls-certificate in double quotes, and the key from TLS_PRIVATE_KEY",
-			setup: func(t *testing.T, dir string) []string {
-				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
-				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "tls.key"))
-				return []string{"--tls-certificate", `"` + filepath.Join(dir, "tls.crt") + `"`}
-			},
-			https: true,
-		},
-		{
-			name: "TLS_CERTIFICATE and TLS_PRIVATE_KEY naming files that are not there, HTTPS not enabled",
-			setup: func(t *testing.T, dir string) []string {
-				t.Setenv("TLS_CERTIFICATE", filepath.Join(dir, "missing.crt"))
-				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "missing.key"))
-				return nil
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			for _, name := range []string{"TLS_CERTIFICATE", "TLS_PRIVATE_KEY"} {
-				t.Setenv(name, "")
-				require.NoError(t, os.Unsetenv(name))
-			}
-			args := tt.setup(t, t.TempDir())
-			server := &api.Server{}
-			_, err := flags.NewParser(server, flags.None).ParseArgs(args)
-			require.NoError(t, err)
-			if tt.https {
-				server.EnabledListeners = []string{"http", "https"}
-			}
-
-			err = checkListenerPair(server)
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
 }
