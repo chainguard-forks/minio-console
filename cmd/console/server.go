@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/go-openapi/loads"
@@ -171,6 +172,11 @@ func loadAllCerts(ctx *cli.Context) error {
 		if err = checkCAsReadable(certs.GlobalCertsCADir.Get()); err != nil {
 			return fmt.Errorf("unable to load the CAs at %s: %w", certs.GlobalCertsCADir.Get(), err)
 		}
+		// GetAllCertificatesAndCAs also leaves out, with no error, a pair
+		// whose file it cannot reach.
+		if err = checkPairsReachable(certs.GlobalCertsDir.Get()); err != nil {
+			return fmt.Errorf("unable to load certificates at %s: %w", certs.GlobalCertsDir.Get(), err)
+		}
 	}
 
 	// load the certificates and the CAs
@@ -212,6 +218,26 @@ func loadAllCerts(ctx *cli.Context) error {
 		}
 	}
 
+	// With a public certificate the HTTPS listener is enabled, and it loads
+	// its own pair from --tls-certificate and --tls-key, which take their
+	// values from TLS_CERTIFICATE and TLS_PRIVATE_KEY when they are not given
+	// (see api.Server). That pair is loaded here, so that one that fails to
+	// load stops the start before the console serves.
+	if len(api.GlobalPublicCerts) > 0 {
+		cert, key := ctx.String("tls-certificate"), ctx.String("tls-key")
+		if cert == "" {
+			cert = os.Getenv("TLS_CERTIFICATE")
+		}
+		if key == "" {
+			key = os.Getenv("TLS_PRIVATE_KEY")
+		}
+		if cert != "" && key != "" {
+			if _, err = tls.LoadX509KeyPair(cert, key); err != nil {
+				return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
+			}
+		}
+	}
+
 	if api.GlobalTLSCertsManager != nil {
 		api.GlobalTLSCertsManager.ReloadOnSignal(syscall.SIGHUP)
 	}
@@ -219,12 +245,63 @@ func loadAllCerts(ctx *cli.Context) error {
 	return nil
 }
 
+// checkPairsReachable returns an error when public.crt or private.key in dir
+// is there, as a symbolic link, and cannot be reached: a link to nothing, or
+// into a directory that may not be searched. It checks the domain
+// directories too when dir holds a pair of its own, since
+// GetAllCertificatesAndCAs reads them only then. A domain directory that is
+// a symbolic link it cannot follow is skipped, as GetAllCertificatesAndCAs
+// skips it.
+func checkPairsReachable(dir string) error {
+	if err := checkPairReachable(dir); err != nil {
+		return err
+	}
+	for _, name := range []string{certs.PublicCertFile, certs.PrivateKeyFile} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == certs.CertsCADir || strings.HasPrefix(entry.Name(), "..") {
+			continue
+		}
+		sub := filepath.Join(dir, entry.Name())
+		if info, err := os.Stat(sub); err != nil || !info.IsDir() {
+			continue
+		}
+		if err = checkPairReachable(sub); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPairReachable returns an error when public.crt or private.key in dir
+// is there and os.Stat cannot reach it.
+func checkPairReachable(dir string) error {
+	for _, name := range []string{certs.PublicCertFile, certs.PrivateKeyFile} {
+		name = filepath.Join(dir, name)
+		if _, err := os.Lstat(name); err != nil {
+			continue
+		}
+		if _, err := os.Stat(name); err != nil {
+			return fmt.Errorf("%s cannot be reached: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // checkCAsReadable returns an error when path is there and cannot be opened,
 // when it is a symbolic link to nothing, when it is neither a file nor a
-// directory, or when it is a directory and one of its files cannot be reached
-// or opened for lack of permission. A path that is not there holds nothing to load. The
-// other entries of the directory, and the other errors of its files, are left
-// to GetAllCertificatesAndCAs, which skips them, or waits on them, as before.
+// directory, or when it is a directory and one of its files cannot be
+// reached or opened for lack of permission. A path that is not there holds
+// nothing to load. The other entries of the directory, and the other errors
+// of its files, are left to GetAllCertificatesAndCAs, which skips them, or
+// waits on them, as before.
 func checkCAsReadable(path string) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {

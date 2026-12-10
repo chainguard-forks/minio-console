@@ -216,10 +216,12 @@ finds in these places when it starts:
 
 `console server` does not start, and logs `Unable to load certs`, when one of these fails to load:
 
- - `public.crt` and `private.key`, when both are in the certs directory;
- - `public.crt` and `private.key` in one of its domain directories, such as `<dir>/example.com`, when the certs
-   directory has a pair of its own: without one, it does not read the domain directories;
- - the certificate and key given with `--tls-certificate` and `--tls-key`;
+ - `public.crt` and `private.key`, when both are in the certs directory, and either of them when it is a symbolic
+   link that cannot be followed;
+ - `public.crt` and `private.key` in one of its domain directories, such as `<dir>/example.com`, in the same way, when
+   the certs directory has a pair of its own: without one, it does not read the domain directories;
+ - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
+   the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given;
  - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
    directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
    allowed to read.
