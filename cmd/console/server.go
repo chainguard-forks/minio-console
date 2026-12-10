@@ -17,6 +17,8 @@
 package main
 
 import (
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,11 +148,16 @@ func loadAllCerts(ctx *cli.Context) error {
 	certs.GlobalCertsCADir = &certs.ConfigDir{Path: filepath.Join(certs.GlobalCertsDir.Get(), certs.CertsCADir)}
 	// The CAs directory is created when it can be. When it cannot, the
 	// certificates are loaded all the same: a CAs directory that is not there
-	// holds nothing to load. GetAllCertificatesAndCAs below fails when reading
-	// the CAs path fails for a reason other than a missing permission, or when
-	// the CAs path is a file with no certificate in it.
+	// holds nothing to load. The start stops below when the CAs path is there
+	// and cannot be read, or is a file with no certificate in it.
 	if err = certs.MkdirAllIgnorePerm(certs.GlobalCertsCADir.Get()); err != nil {
 		api.LogError("Unable to create certs CA directory at %s: %v", certs.GlobalCertsCADir.Get(), err)
+	}
+
+	// GetAllCertificatesAndCAs leaves out, with no error, a CAs path or a file
+	// in the CAs directory that it is not allowed to read.
+	if err = checkCAsReadable(certs.GlobalCertsCADir.Get()); err != nil {
+		return fmt.Errorf("unable to load the CAs at %s: %w", certs.GlobalCertsCADir.Get(), err)
 	}
 
 	// load the certificates and the CAs
@@ -167,10 +174,14 @@ func loadAllCerts(ctx *cli.Context) error {
 		// load tls cert and key from swagger server tls-certificate and tls-key flags
 		if swaggerServerCertificate != "" && swaggerServerCertificateKey != "" {
 			// AddCertificate loads nothing when the certs directory holds no
-			// certificate, as the manager is then nil: the pair is loaded here
-			// so that one that fails to load stops the start in that case too.
-			if _, err = certs.LoadX509KeyPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
-				return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", swaggerServerCertificate, swaggerServerCertificateKey, err)
+			// certificate, as the manager is then nil, and the HTTPS listener
+			// loads the pair itself with tls.LoadX509KeyPair. The pair is
+			// loaded here the same way, so that one that fails to load stops
+			// the start, and one that the listener accepts is accepted.
+			if api.GlobalTLSCertsManager == nil {
+				if _, err = tls.LoadX509KeyPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+					return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", swaggerServerCertificate, swaggerServerCertificateKey, err)
+				}
 			}
 			if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
 				return err
@@ -195,5 +206,41 @@ func loadAllCerts(ctx *cli.Context) error {
 		api.GlobalTLSCertsManager.ReloadOnSignal(syscall.SIGHUP)
 	}
 
+	return nil
+}
+
+// checkCAsReadable returns an error when path is there and cannot be opened,
+// or when it is a directory and one of its files cannot be read for lack of
+// permission. A path that is not there holds nothing to load, and the other
+// errors of its files are left to GetAllCertificatesAndCAs, which skips them
+// as before.
+func checkCAsReadable(path string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	names, err := f.Readdirnames(0)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		// A directory holds no CA for GetAllCertificatesAndCAs, whatever its
+		// permissions.
+		name = filepath.Join(path, name)
+		if info, err = os.Stat(name); err == nil && info.IsDir() {
+			continue
+		}
+		if _, err = os.ReadFile(name); errors.Is(err, os.ErrPermission) {
+			return err
+		}
+	}
 	return nil
 }

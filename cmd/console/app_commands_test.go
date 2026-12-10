@@ -19,6 +19,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -94,6 +95,15 @@ func writePair(t *testing.T, certFile, keyFile string) *x509.Certificate {
 	return cert
 }
 
+// skipAsRoot skips a test that needs a permission to be denied: root is
+// denied none.
+func skipAsRoot(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root is denied no permission")
+	}
+}
+
 func writeFile(t *testing.T, name, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
@@ -164,7 +174,28 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 				writeFile(t, filepath.Join(other, "tls.key"), "")
 				return map[string]string{"tls-certificate": filepath.Join(other, "tls.crt"), "tls-key": filepath.Join(other, "tls.key")}
 			},
-			wantErr: func(string) string { return "the private key contains no PEM data" },
+			wantErr: func(string) string { return "unable to load TLS certificate '" },
+		},
+		{
+			name: "a CAs directory that cannot be read",
+			setup: func(t *testing.T, dir string) map[string]string {
+				skipAsRoot(t)
+				require.NoError(t, os.Mkdir(filepath.Join(dir, certs.CertsCADir), 0o700))
+				require.NoError(t, os.Chmod(filepath.Join(dir, certs.CertsCADir), 0))
+				t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, certs.CertsCADir), 0o700) })
+				return nil
+			},
+			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
+		},
+		{
+			name: "a file in the CAs directory that cannot be read",
+			setup: func(t *testing.T, dir string) map[string]string {
+				skipAsRoot(t)
+				writeFile(t, filepath.Join(dir, certs.CertsCADir, "ca.crt"), "")
+				require.NoError(t, os.Chmod(filepath.Join(dir, certs.CertsCADir, "ca.crt"), 0))
+				return nil
+			},
+			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
 		},
 	}
 	for _, tt := range tests {
@@ -220,4 +251,68 @@ func TestLoadAllCertsWhenCAsCannotBeCreated(t *testing.T) {
 	require.NotNil(t, api.GlobalRootCAs)
 	_, err = ca.Verify(x509.VerifyOptions{Roots: api.GlobalRootCAs})
 	assert.NoError(t, err)
+}
+
+// A certs directory that cannot be created for lack of permission is
+// logged, and the rest is loaded all the same.
+func TestLoadAllCertsWhenCertsDirIsDenied(t *testing.T) {
+	skipAsRoot(t)
+	keepCertGlobals(t)
+	parent := t.TempDir()
+	require.NoError(t, os.Chmod(parent, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	other := t.TempDir()
+	writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+	var logged []string
+	api.LogError = func(msg string, _ ...interface{}) { logged = append(logged, msg) }
+
+	err := loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(parent, "certs"),
+		"tls-certificate": filepath.Join(other, "tls.crt"),
+		"tls-key":         filepath.Join(other, "tls.key"),
+	}))
+	require.NoError(t, err)
+	require.Len(t, logged, 1)
+	assert.Contains(t, logged[0], "Unable to use certs directory")
+	assert.Len(t, api.GlobalPublicCerts, 1)
+}
+
+// With no pair in the certs directory, --tls-certificate and --tls-key are
+// accepted as the HTTPS listener accepts them, which is with data after the
+// key's PEM block too.
+func TestLoadAllCertsAcceptsWhatTheListenerAccepts(t *testing.T) {
+	keepCertGlobals(t)
+	other := t.TempDir()
+	writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+	key, err := os.ReadFile(filepath.Join(other, "tls.key"))
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(other, "tls.key"), string(key)+"\n")
+	_, err = tls.LoadX509KeyPair(filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+	require.NoError(t, err)
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       t.TempDir(),
+		"tls-certificate": filepath.Join(other, "tls.crt"),
+		"tls-key":         filepath.Join(other, "tls.key"),
+	}))
+	require.NoError(t, err)
+	assert.Len(t, api.GlobalPublicCerts, 1)
+}
+
+// The domain directories are read only when the certs directory has a pair
+// of its own, as before: without one, a domain directory's pair is not
+// loaded, whatever it holds, and does not stop the start.
+func TestLoadAllCertsReadsDomainDirectoriesOnlyWithItsOwnPair(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "example.com", certs.PublicCertFile), "not a certificate\n")
+	writeFile(t, filepath.Join(dir, "example.com", certs.PrivateKeyFile), "not a key\n")
+	var logged []string
+	api.LogError = func(msg string, _ ...interface{}) { logged = append(logged, msg) }
+
+	err := loadAllCerts(serverContext(t, map[string]string{"certs-dir": dir}))
+	require.NoError(t, err)
+	assert.Empty(t, logged)
+	assert.Empty(t, api.GlobalPublicCerts)
+	assert.Nil(t, api.GlobalTLSCertsManager)
 }
