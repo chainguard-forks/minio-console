@@ -17,6 +17,9 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -193,8 +196,9 @@ func loadAllCerts(ctx *cli.Context) error {
 		// TLS flags from swagger server, used to support VMware vsphere operator version.
 		// The listener's parser, go-flags, removes the double quotes
 		// around a path; the pair is read here as it reads it.
-		swaggerServerCertificate := unquoteFlag(ctx.String("tls-certificate"))
-		swaggerServerCertificateKey := unquoteFlag(ctx.String("tls-key"))
+		rawCertificate, rawCertificateKey := ctx.String("tls-certificate"), ctx.String("tls-key")
+		swaggerServerCertificate := unquoteFlag(rawCertificate)
+		swaggerServerCertificateKey := unquoteFlag(rawCertificateKey)
 		swaggerServerCACertificate := ctx.String("tls-ca")
 		// load tls cert and key from swagger server tls-certificate and tls-key flags
 		if swaggerServerCertificate != "" && swaggerServerCertificateKey != "" {
@@ -206,12 +210,26 @@ func loadAllCerts(ctx *cli.Context) error {
 			if err = loadListenerPair(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
 				return err
 			}
-			if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
-				return err
-			}
-			x509Certs, err := certs.ParsePublicCertFile(swaggerServerCertificate)
-			if err == nil {
-				api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
+			// The base gave the manager and the parse below the values as
+			// they were, quotes and all, and a quoted path named no file. A
+			// pipe behind such a path was read by the listener alone, and
+			// still is.
+			quoted := rawCertificate != swaggerServerCertificate || rawCertificateKey != swaggerServerCertificateKey
+			if !quoted || !readOnce(swaggerServerCertificate, swaggerServerCertificateKey) {
+				if err = api.GlobalTLSCertsManager.AddCertificate(swaggerServerCertificate, swaggerServerCertificateKey); err != nil {
+					return err
+				}
+				x509Certs, err := certs.ParsePublicCertFile(swaggerServerCertificate)
+				switch {
+				case err == nil:
+					api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
+				case len(api.GlobalPublicCerts) == 0:
+					// The HTTPS listener is enabled only when a certificate
+					// was parsed. Without one from the certs directory, a
+					// certificate that does not parse would leave the
+					// console on HTTP alone, without a word.
+					return fmt.Errorf("unable to load TLS certificate '%s': %w", swaggerServerCertificate, err)
+				}
 			}
 		}
 
@@ -394,7 +412,8 @@ func checkCertificateFile(name string) error {
 }
 
 // checkKeyFile reads name and parses its first private key block in the
-// forms that tls.X509KeyPair accepts: PKCS #1, PKCS #8 and SEC 1.
+// forms that tls.X509KeyPair accepts: PKCS #1, PKCS #8 and SEC 1, and in
+// PKCS #8 only the RSA, ECDSA and Ed25519 keys that it accepts.
 func checkKeyFile(name string) error {
 	block, err := firstPEMBlock(name, func(t string) bool {
 		return t == "PRIVATE KEY" || strings.HasSuffix(t, " PRIVATE KEY")
@@ -405,8 +424,12 @@ func checkKeyFile(name string) error {
 	if _, err = x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
 		return nil
 	}
-	if _, err = x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-		return nil
+	if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		switch key.(type) {
+		case *rsa.PrivateKey, *ecdsa.PrivateKey, ed25519.PrivateKey:
+			return nil
+		}
+		return fmt.Errorf("%s holds a private key of a type TLS does not use", name)
 	}
 	if _, err = x509.ParseECPrivateKey(block.Bytes); err == nil {
 		return nil

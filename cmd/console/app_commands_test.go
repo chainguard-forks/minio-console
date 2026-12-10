@@ -24,6 +24,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"flag"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -560,6 +561,40 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 
 			require.NoError(t, loadAllCerts(serverContext(t, flags)))
 			assert.Len(t, api.GlobalPublicCerts, tt.wantCerts)
+		})
+	}
+}
+
+// A --tls-certificate whose chain does not parse stops the start when the
+// certs directory gives no certificate, since the HTTPS listener would not
+// be started; beside a pair of the certs directory it is left as before.
+func TestLoadAllCertsWithAChainThatDoesNotParse(t *testing.T) {
+	for _, withPair := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pair in the certs directory: %v", withPair), func(t *testing.T) {
+			keepCertGlobals(t)
+			dir := t.TempDir()
+			certsDir := filepath.Join(dir, "certs")
+			require.NoError(t, os.Mkdir(certsDir, 0o700))
+			if withPair {
+				writePair(t, filepath.Join(certsDir, "public.crt"), filepath.Join(certsDir, "private.key"))
+			}
+			certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+			writePair(t, certFile, keyFile)
+			leaf, err := os.ReadFile(certFile)
+			require.NoError(t, err)
+			writeFile(t, certFile, string(leaf)+"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+
+			err = loadAllCerts(serverContext(t, map[string]string{
+				"certs-dir":       certsDir,
+				"tls-certificate": certFile,
+				"tls-key":         keyFile,
+			}))
+			if withPair {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
 		})
 	}
 }

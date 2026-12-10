@@ -18,6 +18,10 @@
 package main
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -165,8 +169,9 @@ func TestCertificateBesideAPipeKeyIsChecked(t *testing.T) {
 // that fails to load stops the start, without opening the pipe.
 func TestKeyBesideAPipeCertificateIsChecked(t *testing.T) {
 	for name, content := range map[string]string{
-		"no private key in it":            "not a key\n",
-		"a key block that does not parse": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+		"no private key in it":                  "not a key\n",
+		"a key block that does not parse":       "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+		"an X25519 key, which TLS does not use": x25519Key(t),
 	} {
 		t.Run(name, func(t *testing.T) {
 			keepCertGlobals(t)
@@ -189,4 +194,54 @@ func TestKeyBesideAPipeCertificateIsChecked(t *testing.T) {
 			assert.Contains(t, err.Error(), "unable to load TLS certificate '")
 		})
 	}
+}
+
+// x25519Key returns a PKCS #8 X25519 private key in PEM form: a key that
+// x509 parses and tls.X509KeyPair refuses.
+func x25519Key(t *testing.T) string {
+	t.Helper()
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+// A pipe behind a quoted --tls-key, beside a pair of the certs directory,
+// is not read by the manager: the base gave it the quoted path, which named
+// no file, and the listener alone read the pipe.
+func TestQuotedPipeKeyIsLeftToTheListener(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	certsDir := filepath.Join(dir, "certs")
+	require.NoError(t, os.Mkdir(certsDir, 0o700))
+	writePair(t, filepath.Join(certsDir, "public.crt"), filepath.Join(certsDir, "private.key"))
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	key, err := os.ReadFile(keyFile)
+	require.NoError(t, err)
+	pipe := filepath.Join(dir, "key.pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(pipe, key, 0o600) }()
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       certsDir,
+		"tls-certificate": certFile,
+		"tls-key":         `"` + pipe + `"`,
+	})))
+
+	read := make(chan []byte, 1)
+	go func() {
+		data, _ := os.ReadFile(pipe)
+		read <- data
+	}()
+	select {
+	case data := <-read:
+		assert.Equal(t, key, data)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the key was read from the pipe before the listener")
+	}
+	require.NoError(t, <-written)
 }
