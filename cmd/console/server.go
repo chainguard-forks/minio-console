@@ -221,14 +221,15 @@ func loadAllCerts(ctx *cli.Context) error {
 	// With a public certificate the HTTPS listener is enabled, and it loads
 	// its own pair from --tls-certificate and --tls-key, which take their
 	// values from TLS_CERTIFICATE and TLS_PRIVATE_KEY when they are not given
-	// (see api.Server). That pair is loaded here, so that one that fails to
-	// load stops the start before the console serves.
+	// at all, and keep an empty value that is given (see api.Server). That
+	// pair is loaded here, so that one that fails to load stops the start
+	// before the console serves.
 	if len(api.GlobalPublicCerts) > 0 {
 		cert, key := ctx.String("tls-certificate"), ctx.String("tls-key")
-		if cert == "" {
+		if !ctx.IsSet("tls-certificate") {
 			cert = os.Getenv("TLS_CERTIFICATE")
 		}
-		if key == "" {
+		if !ctx.IsSet("tls-key") {
 			key = os.Getenv("TLS_PRIVATE_KEY")
 		}
 		if cert != "" && key != "" {
@@ -246,12 +247,12 @@ func loadAllCerts(ctx *cli.Context) error {
 }
 
 // checkPairsReachable returns an error when public.crt or private.key in dir
-// is there, as a symbolic link, and cannot be reached: a link to nothing, or
-// into a directory that may not be searched. It checks the domain
+// is there and cannot be reached, a symbolic link to nothing or into a
+// directory that may not be searched, or is not a file. It checks the domain
 // directories too when dir holds a pair of its own, since
 // GetAllCertificatesAndCAs reads them only then. A domain directory that is
-// a symbolic link it cannot follow is skipped, as GetAllCertificatesAndCAs
-// skips it.
+// a symbolic link it cannot follow, or that it may not search, is skipped,
+// as GetAllCertificatesAndCAs skips it: what it holds cannot be known.
 func checkPairsReachable(dir string) error {
 	if err := checkPairReachable(dir); err != nil {
 		return err
@@ -281,15 +282,20 @@ func checkPairsReachable(dir string) error {
 }
 
 // checkPairReachable returns an error when public.crt or private.key in dir
-// is there and os.Stat cannot reach it.
+// is there and os.Stat cannot reach it, or reaches something other than a
+// file.
 func checkPairReachable(dir string) error {
 	for _, name := range []string{certs.PublicCertFile, certs.PrivateKeyFile} {
 		name = filepath.Join(dir, name)
 		if _, err := os.Lstat(name); err != nil {
 			continue
 		}
-		if _, err := os.Stat(name); err != nil {
+		info, err := os.Stat(name)
+		if err != nil {
 			return fmt.Errorf("%s cannot be reached: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a file", name)
 		}
 	}
 	return nil

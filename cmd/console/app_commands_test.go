@@ -27,6 +27,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -99,6 +100,9 @@ func writePair(t *testing.T, certFile, keyFile string) *x509.Certificate {
 // denied none.
 func skipAsRoot(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod does not deny a permission on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root is denied no permission")
 	}
@@ -253,6 +257,15 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 			wantErr: func(dir string) string {
 				return filepath.Join(dir, "example.com", certs.PublicCertFile) + " cannot be reached"
 			},
+		},
+		{
+			name: "public.crt that is a directory, and a valid private.key",
+			setup: func(t *testing.T, dir string) map[string]string {
+				writePair(t, filepath.Join(dir, "unused.crt"), filepath.Join(dir, certs.PrivateKeyFile))
+				require.NoError(t, os.Mkdir(filepath.Join(dir, certs.PublicCertFile), 0o700))
+				return nil
+			},
+			wantErr: func(dir string) string { return filepath.Join(dir, certs.PublicCertFile) + " is not a file" },
 		},
 		{
 			name: "a valid pair, --tls-certificate with no PEM data and the key from TLS_PRIVATE_KEY",
@@ -493,41 +506,66 @@ func TestLoadAllCertsReadsDomainDirectoriesOnlyWithItsOwnPair(t *testing.T) {
 // The checks of the pair files and of the listener's pair stop nothing that
 // loads: a pair whose files are symbolic links that can be followed, one in
 // a domain directory, and TLS_CERTIFICATE and TLS_PRIVATE_KEY that name a
-// pair that loads. TLS_CERTIFICATE and TLS_PRIVATE_KEY are not read without
-// a public certificate, as the HTTPS listener is not enabled then.
+// pair that loads. TLS_PRIVATE_KEY is not read in place of a --tls-key that
+// is given empty, and neither is read without a public certificate, as the
+// HTTPS listener is not enabled then. A domain directory that may not be
+// searched is skipped, as before.
 func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 	tests := []struct {
 		name      string
-		setup     func(t *testing.T, dir string)
+		setup     func(t *testing.T, dir string) map[string]string
 		wantCerts int
 	}{
 		{
 			name: "pair files that are symbolic links, and a domain directory",
-			setup: func(t *testing.T, dir string) {
+			setup: func(t *testing.T, dir string) map[string]string {
 				data := filepath.Join(dir, "..data")
 				writePair(t, filepath.Join(data, "tls.crt"), filepath.Join(data, "tls.key"))
 				require.NoError(t, os.Symlink(filepath.Join(data, "tls.crt"), filepath.Join(dir, certs.PublicCertFile)))
 				require.NoError(t, os.Symlink(filepath.Join(data, "tls.key"), filepath.Join(dir, certs.PrivateKeyFile)))
 				writePair(t, filepath.Join(dir, "example.com", certs.PublicCertFile), filepath.Join(dir, "example.com", certs.PrivateKeyFile))
+				return nil
 			},
 			wantCerts: 1,
 		},
 		{
 			name: "a valid pair, and TLS_CERTIFICATE and TLS_PRIVATE_KEY naming a pair that loads",
-			setup: func(t *testing.T, dir string) {
+			setup: func(t *testing.T, dir string) map[string]string {
 				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
 				other := t.TempDir()
 				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
 				t.Setenv("TLS_CERTIFICATE", filepath.Join(other, "tls.crt"))
 				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(other, "tls.key"))
+				return nil
+			},
+			wantCerts: 1,
+		},
+		{
+			name: "a valid pair, --tls-certificate given, --tls-key given empty, and TLS_PRIVATE_KEY naming a file that is not there",
+			setup: func(t *testing.T, dir string) map[string]string {
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "missing.key"))
+				return map[string]string{"tls-certificate": filepath.Join(dir, certs.PublicCertFile), "tls-key": ""}
+			},
+			wantCerts: 1,
+		},
+		{
+			name: "a valid pair, and a domain directory that may not be searched",
+			setup: func(t *testing.T, dir string) map[string]string {
+				skipAsRoot(t)
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				require.NoError(t, os.Mkdir(filepath.Join(dir, "lost+found"), 0o700))
+				denyUntilCleanup(t, filepath.Join(dir, "lost+found"), 0)
+				return nil
 			},
 			wantCerts: 1,
 		},
 		{
 			name: "no public certificate, and TLS_CERTIFICATE and TLS_PRIVATE_KEY naming files that are not there",
-			setup: func(t *testing.T, dir string) {
+			setup: func(t *testing.T, dir string) map[string]string {
 				t.Setenv("TLS_CERTIFICATE", filepath.Join(dir, "missing.crt"))
 				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "missing.key"))
+				return nil
 			},
 			wantCerts: 0,
 		},
@@ -536,9 +574,13 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			keepCertGlobals(t)
 			dir := t.TempDir()
-			tt.setup(t, dir)
+			flags := tt.setup(t, dir)
+			if flags == nil {
+				flags = map[string]string{}
+			}
+			flags["certs-dir"] = dir
 
-			require.NoError(t, loadAllCerts(serverContext(t, map[string]string{"certs-dir": dir})))
+			require.NoError(t, loadAllCerts(serverContext(t, flags)))
 			assert.Len(t, api.GlobalPublicCerts, tt.wantCerts)
 		})
 	}
