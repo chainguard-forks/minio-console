@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -218,27 +219,6 @@ func loadAllCerts(ctx *cli.Context) error {
 		}
 	}
 
-	// With a public certificate the HTTPS listener is enabled, and it loads
-	// its own pair from --tls-certificate and --tls-key, which take their
-	// values from TLS_CERTIFICATE and TLS_PRIVATE_KEY when they are not given
-	// at all, and keep an empty value that is given (see api.Server). That
-	// pair is loaded here, so that one that fails to load stops the start
-	// before the console serves.
-	if len(api.GlobalPublicCerts) > 0 {
-		cert, key := ctx.String("tls-certificate"), ctx.String("tls-key")
-		if !ctx.IsSet("tls-certificate") {
-			cert = os.Getenv("TLS_CERTIFICATE")
-		}
-		if !ctx.IsSet("tls-key") {
-			key = os.Getenv("TLS_PRIVATE_KEY")
-		}
-		if cert != "" && key != "" {
-			if _, err = tls.LoadX509KeyPair(cert, key); err != nil {
-				return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
-			}
-		}
-	}
-
 	if api.GlobalTLSCertsManager != nil {
 		api.GlobalTLSCertsManager.ReloadOnSignal(syscall.SIGHUP)
 	}
@@ -246,9 +226,9 @@ func loadAllCerts(ctx *cli.Context) error {
 	return nil
 }
 
-// checkPairsReachable returns an error when public.crt or private.key in dir
-// is there and cannot be reached, a symbolic link to nothing or into a
-// directory that may not be searched, or is not a file. It checks the domain
+// checkPairsReachable returns an error when public.crt and private.key are
+// both in dir and one of them cannot be reached, a symbolic link to nothing
+// or into a directory that may not be searched, or is not a file. It checks the domain
 // directories too when dir holds a pair of its own, since
 // GetAllCertificatesAndCAs reads them only then. A domain directory that is
 // a symbolic link it cannot follow, or that it may not search, is skipped,
@@ -281,15 +261,17 @@ func checkPairsReachable(dir string) error {
 	return nil
 }
 
-// checkPairReachable returns an error when public.crt or private.key in dir
-// is there and os.Stat cannot reach it, or reaches something other than a
-// file.
+// checkPairReachable returns an error when public.crt and private.key are
+// both in dir and os.Stat cannot reach one of them, or reaches something
+// other than a file. A name alone is no pair, and is left out as before.
 func checkPairReachable(dir string) error {
-	for _, name := range []string{certs.PublicCertFile, certs.PrivateKeyFile} {
-		name = filepath.Join(dir, name)
+	names := []string{filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile)}
+	for _, name := range names {
 		if _, err := os.Lstat(name); err != nil {
-			continue
+			return nil
 		}
+	}
+	for _, name := range names {
 		info, err := os.Stat(name)
 		if err != nil {
 			return fmt.Errorf("%s cannot be reached: %w", name, err)
@@ -350,6 +332,29 @@ func checkCAsReadable(path string) error {
 		if err == nil {
 			file.Close()
 		}
+	}
+	return nil
+}
+
+// checkListenerPair loads the pair that the HTTPS listener of server loads
+// (Server.Serve in api/custom-server.go), from the values that its parser
+// gave --tls-certificate and --tls-key, or TLS_CERTIFICATE and
+// TLS_PRIVATE_KEY in their place. It loads nothing when the listener is not
+// enabled, or when either value is empty, as the listener does.
+func checkListenerPair(server *api.Server) error {
+	schemes := server.EnabledListeners
+	if len(schemes) == 0 {
+		schemes = []string{"http"}
+	}
+	if !slices.Contains(schemes, "https") {
+		return nil
+	}
+	cert, key := string(server.TLSCertificate), string(server.TLSCertificateKey)
+	if cert == "" || key == "" {
+		return nil
+	}
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
 	}
 	return nil
 }

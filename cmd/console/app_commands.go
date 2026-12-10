@@ -99,6 +99,14 @@ func StartServer(ctx *cli.Context) error {
 		api.TLSRedirect = rctx.TLSRedirect
 	}
 
+	// The HTTPS listener loads its own pair only once it serves, after the
+	// HTTP listener has started. A pair that fails to load stops the start
+	// here instead, as the certificates loaded above do.
+	if err = checkListenerPair(server); err != nil {
+		api.LogError("Unable to load certs: %v", err)
+		return err
+	}
+
 	defer server.Shutdown()
 
 	if err = server.Serve(); err != nil {
