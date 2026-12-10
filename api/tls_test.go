@@ -31,7 +31,9 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -212,11 +214,13 @@ func TestLookupOutboundTLSVerify(t *testing.T) {
 		want    bool
 		wantErr bool
 	}{
-		{name: "not set", value: notSet},
-		{name: "empty", value: ""},
-		{name: "white space only", value: "  "},
+		{name: "not set", value: notSet, want: true},
+		{name: "empty", value: "", want: true},
+		{name: "white space only", value: "  ", want: true},
 		{name: "off", value: "off"},
 		{name: "off in upper case", value: "OFF"},
+		{name: "off in mixed case", value: "Off"},
+		{name: "off with white space around it", value: " off "},
 		{name: "on", value: "on", want: true},
 		{name: "on in upper case", value: "ON", want: true},
 		{name: "on in mixed case", value: "On", want: true},
@@ -228,6 +232,7 @@ func TestLookupOutboundTLSVerify(t *testing.T) {
 		{name: "false", value: "false", wantErr: true},
 		{name: "0", value: "0", wantErr: true},
 		{name: "a mistyped on", value: "onn", wantErr: true},
+		{name: "a mistyped off", value: "of", wantErr: true},
 		// Values that begin with "env". The comment of lookupOutboundTLSVerify
 		// says why they are cases of their own.
 		{name: "env", value: "env", wantErr: true},
@@ -291,30 +296,58 @@ func TestConfigureGlobalTransportTLS(t *testing.T) {
 			value:   notSet,
 			rootCAs: poolOf(),
 			url:     srv.URL,
+			refused: isUnknownAuthority,
 		},
 		{
 			name:    "not set, no CA certificates loaded",
 			value:   notSet,
 			rootCAs: nil,
 			url:     srv.URL,
+			refused: isUnknownAuthority,
 		},
 		{
-			name:    "not set, the certificate does not name the host",
+			name:    "not set, the CA of the certificate loaded",
 			value:   notSet,
-			rootCAs: poolOf(),
+			rootCAs: poolOf(srv.Certificate()),
+			url:     srv.URL,
+		},
+		{
+			name:    "not set, the CA loaded, the certificate does not name the host",
+			value:   notSet,
+			rootCAs: poolOf(otherName.Certificate()),
 			url:     otherName.URL,
+			refused: isHostnameError,
 		},
 		{
-			name:    "not set, the certificate has expired",
+			name:    "not set, the CA loaded, the certificate has expired",
 			value:   notSet,
-			rootCAs: poolOf(),
+			rootCAs: poolOf(expired.Certificate()),
 			url:     expired.URL,
+			refused: isExpired,
 		},
 		{
 			name:    "off, no CA for the certificate",
 			value:   "off",
 			rootCAs: poolOf(),
 			url:     srv.URL,
+		},
+		{
+			name:    "off, no CA certificates loaded",
+			value:   "off",
+			rootCAs: nil,
+			url:     srv.URL,
+		},
+		{
+			name:    "off, the certificate does not name the host",
+			value:   "off",
+			rootCAs: poolOf(),
+			url:     otherName.URL,
+		},
+		{
+			name:    "off, the certificate has expired",
+			value:   "off",
+			rootCAs: poolOf(),
+			url:     expired.URL,
 		},
 		{
 			name:    "on, no CA for the certificate",
@@ -404,14 +437,14 @@ func TestConfigureGlobalTransportTLSClosesIdleConnections(t *testing.T) {
 	srv := newTLSServer(t)
 	client := GetConsoleHTTPClient("")
 
-	require.NoError(t, configureGlobalTransportTLS(t, notSet, poolOf()))
+	require.NoError(t, configureGlobalTransportTLS(t, "off", poolOf()))
 	_, err := get(client, srv.URL)
 	require.NoError(t, err)
 	reused, err := get(client, srv.URL)
 	require.NoError(t, err)
 	require.True(t, reused, "the second request did not use the connection of the first, so this test shows nothing")
 
-	require.NoError(t, configureGlobalTransportTLS(t, "on", poolOf()))
+	require.NoError(t, configureGlobalTransportTLS(t, notSet, poolOf()))
 	reused, err = get(client, srv.URL)
 	assert.False(t, reused, "the request used a connection from before the configuration")
 	assert.Truef(t, isUnknownAuthority(err), "the request did not fail on the certificate: %v", err)
@@ -456,7 +489,7 @@ func TestConfigureGlobalTransportTLSWithCAsDirectory(t *testing.T) {
 
 	rootCAs, _, _, err := certs.GetAllCertificatesAndCAs()
 	require.NoError(t, err)
-	require.NoError(t, configureGlobalTransportTLS(t, "on", rootCAs))
+	require.NoError(t, configureGlobalTransportTLS(t, notSet, rootCAs))
 	_, err = get(client, srv.URL)
 	assert.Truef(t, isUnknownAuthority(err), "with an empty CAs directory the request did not fail on the certificate: %v", err)
 
@@ -465,9 +498,90 @@ func TestConfigureGlobalTransportTLSWithCAsDirectory(t *testing.T) {
 
 	rootCAs, _, _, err = certs.GetAllCertificatesAndCAs()
 	require.NoError(t, err)
-	require.NoError(t, configureGlobalTransportTLS(t, "on", rootCAs))
+	require.NoError(t, configureGlobalTransportTLS(t, notSet, rootCAs))
 	_, err = get(client, srv.URL)
 	assert.NoError(t, err, "with the CA in the CAs directory")
+}
+
+// sslCertDirTestURL names the variable through which
+// TestConfigureGlobalTransportTLSWithSSLCertDir gives the address of its
+// server to the copy of the test program that it starts, and
+// sslCertDirTestWant the one that says whether that copy has to see the
+// certificate accepted or refused.
+const (
+	sslCertDirTestURL  = "CONSOLE_TLS_TEST_SSL_CERT_DIR_URL"
+	sslCertDirTestWant = "CONSOLE_TLS_TEST_SSL_CERT_DIR_WANT"
+)
+
+// With the setting not set, a certificate is accepted once its CA is a file of
+// a directory that SSL_CERT_DIR names, among other directories, as a
+// deployment does that adds the CA of MinIO to the directories of the system.
+// Go reads the CA certificates of the system once in a process, so each case
+// runs in a copy of the test program that this test starts with SSL_CERT_DIR
+// set. Not on Windows or macOS, where Go may ask the system instead.
+func TestConfigureGlobalTransportTLSWithSSLCertDir(t *testing.T) {
+	if url := os.Getenv(sslCertDirTestURL); url != "" {
+		checkSSLCertDir(t, url, os.Getenv(sslCertDirTestWant))
+		return
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		t.Skip("Go may verify with the system's own functions here, not with SSL_CERT_DIR")
+	}
+
+	srv := newTLSServer(t)
+	emptyDir, caDir := t.TempDir(), t.TempDir()
+	caFile := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	require.NoError(t, os.WriteFile(filepath.Join(caDir, "ca.crt"), caFile, 0o600))
+
+	tests := []struct {
+		name       string
+		sslCertDir string
+		want       string
+	}{
+		{name: "the CA in a directory of SSL_CERT_DIR", sslCertDir: emptyDir + string(os.PathListSeparator) + caDir, want: "accepted"},
+		{name: "the CA in no directory of SSL_CERT_DIR", sslCertDir: emptyDir, want: "refused"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestConfigureGlobalTransportTLSWithSSLCertDir$", "-test.count=1", "-test.v")
+			cmd.Env = append(os.Environ(),
+				sslCertDirTestURL+"="+srv.URL,
+				sslCertDirTestWant+"="+tt.want,
+				"SSL_CERT_DIR="+tt.sslCertDir,
+				// No file of the system, which could be anything.
+				"SSL_CERT_FILE="+filepath.Join(emptyDir, "none.crt"),
+			)
+			out, err := cmd.CombinedOutput()
+			assert.NoErrorf(t, err, "the copy of the test program failed:\n%s", out)
+		})
+	}
+}
+
+// checkSSLCertDir runs in the copy of the test program that
+// TestConfigureGlobalTransportTLSWithSSLCertDir starts. It loads the CA
+// certificates as the server command does, with an empty CAs directory, and
+// checks that a request to url sees the certificate as want says.
+func checkSSLCertDir(t *testing.T, url, want string) {
+	certsDir := t.TempDir()
+	caDir := filepath.Join(certsDir, certs.CertsCADir)
+	require.NoError(t, os.Mkdir(caDir, 0o700))
+	oldCertsDir, oldCertsCADir := certs.GlobalCertsDir, certs.GlobalCertsCADir
+	t.Cleanup(func() { certs.GlobalCertsDir, certs.GlobalCertsCADir = oldCertsDir, oldCertsCADir })
+	certs.GlobalCertsDir = &certs.ConfigDir{Path: certsDir}
+	certs.GlobalCertsCADir = &certs.ConfigDir{Path: caDir}
+
+	rootCAs, _, _, err := certs.GetAllCertificatesAndCAs()
+	require.NoError(t, err)
+	require.NoError(t, configureGlobalTransportTLS(t, notSet, rootCAs))
+	_, err = get(GetConsoleHTTPClient(""), url)
+	switch want {
+	case "accepted":
+		assert.NoError(t, err)
+	case "refused":
+		assert.Truef(t, isUnknownAuthority(err), "the request did not fail on the certificate: %v", err)
+	default:
+		t.Fatalf("%s is %q, neither \"accepted\" nor \"refused\"", sslCertDirTestWant, want)
+	}
 }
 
 // The log webhook and the audit webhook send their entries through a clone of
@@ -510,6 +624,17 @@ func TestConfigureGlobalTransportTLSForWebhooks(t *testing.T) {
 		{
 			name:    "not set, no CA for the certificate",
 			value:   notSet,
+			rootCAs: poolOf(),
+			refused: isUnknownAuthority,
+		},
+		{
+			name:    "not set, the CA of the certificate loaded",
+			value:   notSet,
+			rootCAs: poolOf(srv.Certificate()),
+		},
+		{
+			name:    "off, no CA for the certificate",
+			value:   "off",
 			rootCAs: poolOf(),
 		},
 		{
