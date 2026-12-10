@@ -115,6 +115,15 @@ func TestCertificateBesideAPipeKeyIsChecked(t *testing.T) {
 			want: "holds no certificate PEM block",
 		},
 		{
+			name: "a CERTIFICATE block that does not parse",
+			cert: func(t *testing.T, dir string) string {
+				name := filepath.Join(dir, "bad.crt")
+				writeFile(t, name, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+				return name
+			},
+			want: "x509:",
+		},
+		{
 			name: "a file that is not there",
 			cert: func(_ *testing.T, dir string) string { return filepath.Join(dir, "missing.crt") },
 			want: "no such file or directory",
@@ -148,6 +157,36 @@ func TestCertificateBesideAPipeKeyIsChecked(t *testing.T) {
 			err = checkListenerPair(server)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+// When the certificate is a pipe, the key is still read alone, and one
+// that fails to load stops the start, without opening the pipe.
+func TestKeyBesideAPipeCertificateIsChecked(t *testing.T) {
+	for name, content := range map[string]string{
+		"no private key in it":            "not a key\n",
+		"a key block that does not parse": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			keepCertGlobals(t)
+			for _, name := range []string{"TLS_CERTIFICATE", "TLS_PRIVATE_KEY"} {
+				t.Setenv(name, "")
+				require.NoError(t, os.Unsetenv(name))
+			}
+			dir := t.TempDir()
+			pipe := filepath.Join(dir, "cert.pipe")
+			require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+			key := filepath.Join(dir, "bad.key")
+			writeFile(t, key, content)
+
+			server := &api.Server{}
+			_, err := flags.NewParser(server, flags.None).ParseArgs([]string{"--tls-certificate", pipe, "--tls-key", key})
+			require.NoError(t, err)
+			server.EnabledListeners = []string{"http", "https"}
+			err = checkListenerPair(server)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unable to load TLS certificate '")
 		})
 	}
 }

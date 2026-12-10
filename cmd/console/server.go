@@ -18,6 +18,7 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -361,9 +362,9 @@ func checkListenerPair(server *api.Server) error {
 }
 
 // loadListenerPair loads cert and key as the HTTPS listener does, with
-// tls.LoadX509KeyPair. When one of them can be read once only, such as a
-// pipe, it is left to the listener, which reads it as on the base, and the
-// other is read alone: it must be readable and hold a PEM block of its kind.
+// tls.LoadX509KeyPair. One that can be read once only, such as a pipe, is
+// not read here: it is read where the base read it. The other is then read
+// alone and parsed, and when both can be read once, neither is read here.
 func loadListenerPair(cert, key string) error {
 	certOnce, keyOnce := readOnce(cert), readOnce(key)
 	var err error
@@ -371,11 +372,9 @@ func loadListenerPair(cert, key string) error {
 	case !certOnce && !keyOnce:
 		_, err = tls.LoadX509KeyPair(cert, key)
 	case !certOnce:
-		err = checkPEMFile(cert, func(t string) bool { return t == "CERTIFICATE" }, "certificate")
+		err = checkCertificateFile(cert)
 	case !keyOnce:
-		err = checkPEMFile(key, func(t string) bool {
-			return t == "PRIVATE KEY" || strings.HasSuffix(t, " PRIVATE KEY")
-		}, "private key")
+		err = checkKeyFile(key)
 	}
 	if err != nil {
 		return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
@@ -383,21 +382,53 @@ func loadListenerPair(cert, key string) error {
 	return nil
 }
 
-// checkPEMFile reads name and returns an error when it cannot, or when no
-// PEM block in it has a type that kind accepts, as tls.X509KeyPair asks.
-func checkPEMFile(name string, kind func(string) bool, what string) error {
-	data, err := os.ReadFile(name)
+// checkCertificateFile reads name and parses its first CERTIFICATE block,
+// as tls.X509KeyPair parses the leaf.
+func checkCertificateFile(name string) error {
+	block, err := firstPEMBlock(name, func(t string) bool { return t == "CERTIFICATE" }, "certificate")
 	if err != nil {
 		return err
+	}
+	_, err = x509.ParseCertificate(block.Bytes)
+	return err
+}
+
+// checkKeyFile reads name and parses its first private key block in the
+// forms that tls.X509KeyPair accepts: PKCS #1, PKCS #8 and SEC 1.
+func checkKeyFile(name string) error {
+	block, err := firstPEMBlock(name, func(t string) bool {
+		return t == "PRIVATE KEY" || strings.HasSuffix(t, " PRIVATE KEY")
+	}, "private key")
+	if err != nil {
+		return err
+	}
+	if _, err = x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return nil
+	}
+	if _, err = x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+		return nil
+	}
+	if _, err = x509.ParseECPrivateKey(block.Bytes); err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s holds no private key that can be parsed", name)
+}
+
+// firstPEMBlock reads name and returns its first PEM block whose type kind
+// accepts, picked as tls.X509KeyPair picks it.
+func firstPEMBlock(name string, kind func(string) bool, what string) (*pem.Block, error) {
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return nil, err
 	}
 	for {
 		var block *pem.Block
 		block, data = pem.Decode(data)
 		if block == nil {
-			return fmt.Errorf("%s holds no %s PEM block", name, what)
+			return nil, fmt.Errorf("%s holds no %s PEM block", name, what)
 		}
 		if kind(block.Type) {
-			return nil
+			return block, nil
 		}
 	}
 }
