@@ -36,9 +36,11 @@ var appCmds = []cli.Command{
 
 // StartServer starts the console service
 func StartServer(ctx *cli.Context) error {
+	// A certificate or a CA that is there but fails to load stops the start:
+	// running on would leave out the CAs, and the console's own certificates.
 	if err := loadAllCerts(ctx); err != nil {
-		// Log this as a warning and continue running console without TLS certificates
 		api.LogError("Unable to load certs: %v", err)
+		return err
 	}
 
 	// The logger takes a clone of the transport for each of its webhooks, and a

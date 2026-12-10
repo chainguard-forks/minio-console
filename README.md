@@ -214,7 +214,13 @@ finds in these places when it starts:
  - its own certificate: `public.crt` in `~/.console/certs` or in `<dir>`, when `private.key` is there too;
  - the file given with `--tls-ca`.
 
-If `console server` logs `Unable to load certs` when it starts, it may have left out some or all of these places.
+When `public.crt` and `private.key` are in the certs directory or in one of its domain directories and fail to
+load, when the certificate and key given with `--tls-certificate` and `--tls-key` fail to load, or when reading the
+`CAs` directory fails for a reason other than a missing permission, `console server` logs `Unable to load certs` and
+does not start. When it cannot
+use the certs directory at all, for example because it cannot create its `CAs` directory, it logs
+`Unable to load certs, console runs without TLS certificates` and starts without a certificate of its own, trusting
+only the certificates of the system.
 
 On Linux, `console server` reads the certificates of the system once, from the places that Go reads them from.
 `SSL_CERT_FILE` names a file that is read instead of the system's file, and `SSL_CERT_DIR` a list of

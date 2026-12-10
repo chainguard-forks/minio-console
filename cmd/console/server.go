@@ -130,13 +130,17 @@ func loadAllCerts(ctx *cli.Context) error {
 	// Set all certs and CAs directories path
 	certs.GlobalCertsDir, _, err = certs.NewConfigDirFromCtx(ctx, "certs-dir", certs.DefaultCertsDir.Get)
 	if err != nil {
-		return err
+		// Without a certs directory there is nothing to load: log this as a
+		// warning and continue running console without TLS certificates
+		api.LogError("Unable to load certs, console runs without TLS certificates: %v", err)
+		return nil
 	}
 
 	certs.GlobalCertsCADir = &certs.ConfigDir{Path: filepath.Join(certs.GlobalCertsDir.Get(), certs.CertsCADir)}
 	// check if certs and CAs directories exists or can be created
 	if err = certs.MkdirAllIgnorePerm(certs.GlobalCertsCADir.Get()); err != nil {
-		return fmt.Errorf("unable to create certs CA directory at %s: failed with %w", certs.GlobalCertsCADir.Get(), err)
+		api.LogError("Unable to load certs, console runs without TLS certificates: unable to create certs CA directory at %s: failed with %v", certs.GlobalCertsCADir.Get(), err)
+		return nil
 	}
 
 	// load the certificates and the CAs
