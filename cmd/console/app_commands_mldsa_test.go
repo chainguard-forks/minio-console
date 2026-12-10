@@ -86,18 +86,43 @@ func TestMLDSAPairWithAPipeCertificateStarts(t *testing.T) {
 	t.Setenv("TLS_CERTIFICATE", pipe)
 	t.Setenv("TLS_PRIVATE_KEY", keyFile)
 
-	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{"certs-dir": certsDir})))
+	// Neither step may open the pipe, which has no writer yet: one that
+	// did would wait, and the test would fail on the timeout.
 	server := &api.Server{}
-	_, err = flags.NewParser(server, flags.None).ParseArgs(nil)
-	require.NoError(t, err)
-	server.EnabledListeners = []string{"http", "https"}
-	require.NoError(t, checkListenerPair(server))
+	checked := make(chan error, 1)
+	go func() {
+		if err := loadAllCerts(serverContext(t, map[string]string{"certs-dir": certsDir})); err != nil {
+			checked <- err
+			return
+		}
+		if _, err := flags.NewParser(server, flags.None).ParseArgs(nil); err != nil {
+			checked <- err
+			return
+		}
+		server.EnabledListeners = []string{"http", "https"}
+		checked <- checkListenerPair(server)
+	}()
+	select {
+	case err = <-checked:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start waits on the certificate pipe")
+	}
 
 	// The pipe is still unread: the listener's load gets the certificate.
 	written := make(chan error, 1)
 	go func() { written <- os.WriteFile(pipe, certPEM, 0o600) }()
-	_, err = tls.LoadX509KeyPair(pipe, keyFile)
-	require.NoError(t, err)
+	loaded := make(chan error, 1)
+	go func() {
+		_, err := tls.LoadX509KeyPair(pipe, keyFile)
+		loaded <- err
+	}()
+	select {
+	case err = <-loaded:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the listener's load of the pipe does not finish")
+	}
 	require.NoError(t, <-written)
 	assert.Equal(t, string(server.TLSCertificate), pipe)
 }

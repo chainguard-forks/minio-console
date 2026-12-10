@@ -317,3 +317,36 @@ func TestPipeCertificateIsReadOnce(t *testing.T) {
 	require.NoError(t, <-written)
 	assert.Empty(t, api.GlobalPublicCerts)
 }
+
+// A pipe given as --tls-certificate whose writer sends nothing holds no
+// certificate: it stops the start, instead of leaving the console on HTTP
+// alone without a word, and it is still read once.
+func TestEmptyPipeCertificateStopsTheStart(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writePair(t, certFile, keyFile)
+	pipe := filepath.Join(dir, "cert.pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(pipe, nil, 0o600) }()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- loadAllCerts(serverContext(t, map[string]string{
+			"certs-dir":       filepath.Join(dir, "certs"),
+			"tls-certificate": pipe,
+			"tls-key":         keyFile,
+		}))
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unable to load TLS certificate '"+pipe+"': it holds no certificate")
+	case <-time.After(10 * time.Second):
+		t.Fatal("loadAllCerts waits on the certificate pipe")
+	}
+	require.NoError(t, <-written)
+	assert.Empty(t, api.GlobalPublicCerts)
+}

@@ -214,13 +214,13 @@ func loadAllCerts(ctx *cli.Context) error {
 				}
 			}
 			// The manager and the public certificates get the values as they
-			// were given, quotes and all, as on the base. A quoted value names
-			// no file there: the base returned the manager's error, which
+			// were given, quotes and all, as on the base. A quoted value
+			// usually names no file there: the base returned the manager's error, which
 			// StartServer logged before it went on without loading the rest
 			// (--tls-ca and the reload on SIGHUP), and the listener, whose
 			// parser removes the quotes, loads the pair checked above. Where
-			// the manager is nil, AddCertificate loads nothing, and only a
-			// quoted certificate keeps the file from being read below.
+			// the manager is nil, AddCertificate loads nothing, and the file
+			// named as given is read below.
 			quoted := rawCertificate != swaggerServerCertificate || rawCertificateKey != swaggerServerCertificateKey
 			if err = api.GlobalTLSCertsManager.AddCertificate(rawCertificate, rawCertificateKey); err != nil {
 				if !quoted {
@@ -229,7 +229,7 @@ func loadAllCerts(ctx *cli.Context) error {
 				api.LogError("Unable to load certs: %v", err)
 				return nil
 			}
-			if err = loadFlagPublicCerts(rawCertificate, rawCertificate != swaggerServerCertificate); err != nil {
+			if err = loadFlagPublicCerts(rawCertificate); err != nil {
 				return err
 			}
 		}
@@ -421,20 +421,26 @@ func checkCertificateFile(name string) error {
 // Without it the console could be left on HTTP alone without a word, since
 // the HTTPS listener is not started without a certificate, or could serve a
 // chain that lacks the block, since the PEM decoder skips a block that it
-// cannot decode when another follows. Text after the blocks, and blocks of
-// another type, do not stop it; text after the blocks leaves it on HTTP as
-// on the base, as does a certificate given in quotes.
-func loadFlagPublicCerts(name string, quoted bool) error {
+// cannot decode when another follows. A file that holds no certificate
+// block, such as a pipe whose writer sent nothing, stops it too. Text after
+// the blocks, and blocks of another type, do not stop it; text after the
+// blocks leaves it on HTTP as on the base. A name given in quotes is read
+// with its quotes, as on the base, and usually names no file.
+func loadFlagPublicCerts(name string) error {
 	data, err := os.ReadFile(name)
 	if err != nil {
 		return nil
 	}
-	if len(api.GlobalPublicCerts) == 0 && !quoted {
+	if len(api.GlobalPublicCerts) == 0 {
 		// parsePublicCerts trims the space before the first block, and the
 		// listener does not: the check reads the file both ways, so that a
 		// block either of them reads is checked.
-		if err = checkCertificateBlocks(data); err == nil {
-			err = checkCertificateBlocks(bytes.TrimSpace(data))
+		var n, trimmed int
+		if n, err = checkCertificateBlocks(data); err == nil {
+			trimmed, err = checkCertificateBlocks(bytes.TrimSpace(data))
+		}
+		if err == nil && n == 0 && trimmed == 0 {
+			err = errors.New("it holds no certificate")
 		}
 		if err != nil {
 			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
@@ -474,8 +480,10 @@ func parsePublicCerts(data []byte, name string) ([]*x509.Certificate, error) {
 // that is "-----BEGIN CERTIFICATE-----" and ends at the next line that
 // starts with "-----END ", with no other "-----BEGIN " line before it.
 // Blocks of other types, and text around the blocks, are skipped, even
-// text that names a PEM marker inside a line.
-func checkCertificateBlocks(data []byte) error {
+// text that names a PEM marker inside a line. It returns the number of
+// certificate blocks it checked.
+func checkCertificateBlocks(data []byte) (int, error) {
+	n := 0
 	const begin, end = "-----BEGIN CERTIFICATE-----", "\n-----END "
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
@@ -495,18 +503,19 @@ func checkCertificateBlocks(data []byte) error {
 		// A block with no end line of its own runs into the next one, which
 		// encoding/pem would then read in its place.
 		if bytes.Contains(data[len(line):blockEnd], []byte("\n-----BEGIN ")) {
-			return errors.New("it holds a certificate block that cannot be decoded")
+			return n, errors.New("it holds a certificate block that cannot be decoded")
 		}
 		block, _ := pem.Decode(data[:blockEnd])
 		if block == nil || block.Type != "CERTIFICATE" {
-			return errors.New("it holds a certificate block that cannot be decoded")
+			return n, errors.New("it holds a certificate block that cannot be decoded")
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return err
+			return n, err
 		}
+		n++
 		data = data[blockEnd:]
 	}
-	return nil
+	return n, nil
 }
 
 // checkKeyFile reads name and parses its first private key block in the
