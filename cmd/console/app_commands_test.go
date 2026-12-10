@@ -416,6 +416,16 @@ func TestLoadAllCertsAcceptsWhatIsServed(t *testing.T) {
 		{name: "a blank line after the key, no pair in the certs directory", keyAfter: "\n", want: 1},
 		{name: "text after the certificate, no pair in the certs directory", certAfter: "a comment\n", want: 0},
 		{name: "text after the certificate, a pair in the certs directory", ownPair: true, certAfter: "a comment\n", want: 1},
+		{
+			name:      "text that names a PEM marker inside a line, no pair in the certs directory",
+			certAfter: "a comment on -----BEGIN CERTIFICATE----- blocks\n",
+			want:      0,
+		},
+		{
+			name:      "a key block that cannot be decoded after the certificate, no pair in the certs directory",
+			certAfter: "-----BEGIN RSA PRIVATE KEY-----\n!!!!\n-----END RSA PRIVATE KEY-----\n",
+			want:      0,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -569,22 +579,35 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 
 // A --tls-certificate whose chain does not parse stops the start when the
 // certs directory gives no certificate, since the HTTPS listener would not
-// be started; beside a pair of the certs directory it is left as before.
+// be started, or would serve the chain without the block that encoding/pem
+// skips; beside a pair of the certs directory it is left as before.
 func TestLoadAllCertsWithAChainThatDoesNotParse(t *testing.T) {
 	intermediates := map[string]string{
 		"DER that does not parse":     "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
 		"base64 that does not decode": "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
 	}
 	for what, intermediate := range intermediates {
-		for _, withPair := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, pair in the certs directory: %v", what, withPair), func(t *testing.T) {
-				testChainThatDoesNotParse(t, intermediate, withPair)
-			})
+		for _, before := range []bool{false, true} {
+			for _, withPair := range []bool{false, true} {
+				name := fmt.Sprintf("%s, before a certificate that parses: %v, pair in the certs directory: %v",
+					what, before, withPair)
+				t.Run(name, func(t *testing.T) {
+					testChainThatDoesNotParse(t, intermediate, before, withPair, false)
+				})
+			}
 		}
+		t.Run(what+", key given in quotes", func(t *testing.T) {
+			testChainThatDoesNotParse(t, intermediate, false, false, true)
+		})
 	}
 }
 
-func testChainThatDoesNotParse(t *testing.T, intermediate string, withPair bool) {
+// testChainThatDoesNotParse writes a pair whose certificate file has
+// intermediate after the leaf, and, with before, the leaf once more after
+// it, which encoding/pem then reads in place of a block it cannot decode.
+// With quotedKey the key is given in double quotes, which the listener
+// removes, so that only the key names no file for the manager.
+func testChainThatDoesNotParse(t *testing.T, intermediate string, before, withPair, quotedKey bool) {
 	t.Helper()
 	keepCertGlobals(t)
 	dir := t.TempDir()
@@ -597,12 +620,20 @@ func testChainThatDoesNotParse(t *testing.T, intermediate string, withPair bool)
 	writePair(t, certFile, keyFile)
 	leaf, err := os.ReadFile(certFile)
 	require.NoError(t, err)
-	writeFile(t, certFile, string(leaf)+intermediate)
+	chain := string(leaf) + intermediate
+	if before {
+		chain += string(leaf)
+	}
+	writeFile(t, certFile, chain)
+	keyFlag := keyFile
+	if quotedKey {
+		keyFlag = `"` + keyFile + `"`
+	}
 
 	err = loadAllCerts(serverContext(t, map[string]string{
 		"certs-dir":       certsDir,
 		"tls-certificate": certFile,
-		"tls-key":         keyFile,
+		"tls-key":         keyFlag,
 	}))
 	if withPair {
 		require.NoError(t, err)
