@@ -226,9 +226,12 @@ func loadAllCerts(ctx *cli.Context) error {
 				case len(api.GlobalPublicCerts) == 0:
 					// The HTTPS listener is enabled only when a certificate
 					// was parsed. Without one from the certs directory, a
-					// certificate that does not parse would leave the
-					// console on HTTP alone, without a word.
-					return fmt.Errorf("unable to load TLS certificate '%s': %w", swaggerServerCertificate, err)
+					// CERTIFICATE block that does not parse would leave the
+					// console on HTTP alone, without a word. Text after the
+					// blocks leaves it on HTTP as on the base.
+					if err = checkCertificateBlocks(swaggerServerCertificate); err != nil {
+						return fmt.Errorf("unable to load TLS certificate '%s': %w", swaggerServerCertificate, err)
+					}
 				}
 			}
 		}
@@ -409,6 +412,27 @@ func checkCertificateFile(name string) error {
 	}
 	_, err = x509.ParseCertificate(block.Bytes)
 	return err
+}
+
+// checkCertificateBlocks reads name and parses each of its CERTIFICATE
+// blocks, intermediates too. Other blocks and text around them are skipped.
+func checkCertificateBlocks(name string) error {
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	for {
+		var block *pem.Block
+		if block, data = pem.Decode(data); block == nil {
+			return nil
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err = x509.ParseCertificate(block.Bytes); err != nil {
+			return err
+		}
+	}
 }
 
 // checkKeyFile reads name and parses its first private key block in the
