@@ -197,6 +197,14 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 			},
 			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
 		},
+		{
+			name: "a CAs path that is a symbolic link to nothing",
+			setup: func(t *testing.T, dir string) map[string]string {
+				require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, certs.CertsCADir)))
+				return nil
+			},
+			wantErr: func(string) string { return "is a symbolic link to a path that is not there" },
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,50 +261,117 @@ func TestLoadAllCertsWhenCAsCannotBeCreated(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// A certs directory that cannot be created for lack of permission is
-// logged, and the rest is loaded all the same.
+// A certs directory that cannot be created, or searched, for lack of
+// permission is logged, and the rest is loaded all the same.
 func TestLoadAllCertsWhenCertsDirIsDenied(t *testing.T) {
 	skipAsRoot(t)
-	keepCertGlobals(t)
-	parent := t.TempDir()
-	require.NoError(t, os.Chmod(parent, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
-	other := t.TempDir()
-	writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-	var logged []string
-	api.LogError = func(msg string, _ ...interface{}) { logged = append(logged, msg) }
+	tests := []struct {
+		name string
+		// setup returns the certs directory, under base.
+		setup func(t *testing.T, base string) string
+	}{
+		{
+			name: "not there, under a directory that may be searched and not written",
+			setup: func(t *testing.T, base string) string {
+				denyUntilCleanup(t, base, 0o500)
+				return filepath.Join(base, "certs")
+			},
+		},
+		{
+			name: "not there, under a directory that may not be searched",
+			setup: func(t *testing.T, base string) string {
+				denyUntilCleanup(t, base, 0)
+				return filepath.Join(base, "certs")
+			},
+		},
+		{
+			name: "there, and it may not be searched",
+			setup: func(t *testing.T, base string) string {
+				dir := filepath.Join(base, "certs")
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				denyUntilCleanup(t, dir, 0)
+				return dir
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keepCertGlobals(t)
+			other := t.TempDir()
+			writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+			dir := tt.setup(t, t.TempDir())
+			var logged []string
+			api.LogError = func(msg string, _ ...interface{}) { logged = append(logged, msg) }
 
-	err := loadAllCerts(serverContext(t, map[string]string{
-		"certs-dir":       filepath.Join(parent, "certs"),
-		"tls-certificate": filepath.Join(other, "tls.crt"),
-		"tls-key":         filepath.Join(other, "tls.key"),
-	}))
-	require.NoError(t, err)
-	require.Len(t, logged, 1)
-	assert.Contains(t, logged[0], "Unable to use certs directory")
-	assert.Len(t, api.GlobalPublicCerts, 1)
+			err := loadAllCerts(serverContext(t, map[string]string{
+				"certs-dir":       dir,
+				"tls-certificate": filepath.Join(other, "tls.crt"),
+				"tls-key":         filepath.Join(other, "tls.key"),
+			}))
+			require.NoError(t, err)
+			require.Len(t, logged, 1)
+			assert.Contains(t, logged[0], "Unable to use certs directory")
+			assert.Len(t, api.GlobalPublicCerts, 1)
+		})
+	}
 }
 
-// With no pair in the certs directory, --tls-certificate and --tls-key are
-// accepted as the HTTPS listener accepts them, which is with data after the
-// key's PEM block too.
-func TestLoadAllCertsAcceptsWhatTheListenerAccepts(t *testing.T) {
-	keepCertGlobals(t)
-	other := t.TempDir()
-	writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-	key, err := os.ReadFile(filepath.Join(other, "tls.key"))
-	require.NoError(t, err)
-	writeFile(t, filepath.Join(other, "tls.key"), string(key)+"\n")
-	_, err = tls.LoadX509KeyPair(filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-	require.NoError(t, err)
+// denyUntilCleanup sets the mode of dir to mode, and back to 0o700 when the
+// test ends, so that its files can be removed.
+func denyUntilCleanup(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	require.NoError(t, os.Chmod(dir, mode))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
 
-	err = loadAllCerts(serverContext(t, map[string]string{
-		"certs-dir":       t.TempDir(),
-		"tls-certificate": filepath.Join(other, "tls.crt"),
-		"tls-key":         filepath.Join(other, "tls.key"),
-	}))
+// --tls-certificate and --tls-key are accepted as the one that serves them
+// accepts them: with data after the key's PEM block when the certs directory
+// holds no pair and the HTTPS listener serves them, and with text after the
+// certificate's PEM block in any case.
+func TestLoadAllCertsAcceptsWhatIsServed(t *testing.T) {
+	tests := []struct {
+		name      string
+		ownPair   bool
+		certAfter string
+		keyAfter  string
+	}{
+		{name: "a blank line after the key, no pair in the certs directory", keyAfter: "\n"},
+		{name: "text after the certificate, no pair in the certs directory", certAfter: "a comment\n"},
+		{name: "text after the certificate, a pair in the certs directory", ownPair: true, certAfter: "a comment\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keepCertGlobals(t)
+			dir := t.TempDir()
+			want := 1
+			if tt.ownPair {
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				want = 2
+			}
+			other := t.TempDir()
+			certFile, keyFile := filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key")
+			writePair(t, certFile, keyFile)
+			appendTo(t, certFile, tt.certAfter)
+			appendTo(t, keyFile, tt.keyAfter)
+			_, err := tls.LoadX509KeyPair(certFile, keyFile)
+			require.NoError(t, err)
+
+			err = loadAllCerts(serverContext(t, map[string]string{
+				"certs-dir":       dir,
+				"tls-certificate": certFile,
+				"tls-key":         keyFile,
+			}))
+			require.NoError(t, err)
+			assert.Len(t, api.GlobalPublicCerts, want)
+		})
+	}
+}
+
+func appendTo(t *testing.T, name, content string) {
+	t.Helper()
+	data, err := os.ReadFile(name)
 	require.NoError(t, err)
-	assert.Len(t, api.GlobalPublicCerts, 1)
+	writeFile(t, name, string(data)+content)
 }
 
 // The domain directories are read only when the certs directory has a pair

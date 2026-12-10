@@ -220,12 +220,13 @@ finds in these places when it starts:
  - `public.crt` and `private.key` in one of its domain directories, such as `<dir>/example.com`, when the certs
    directory has a pair of its own: without one, it does not read the domain directories;
  - the certificate and key given with `--tls-certificate` and `--tls-key`;
- - the `CAs` path, when it is there and cannot be read, or is a file with no certificate in it, and a file in the
-   `CAs` directory that it is not allowed to read.
+ - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, or is a symbolic link to
+   a path that is not there, and a file in the `CAs` directory that it is not allowed to read.
 
-When it cannot create the certs directory for lack of permission, it logs `Unable to use certs directory` and loads
-the rest. When it cannot resolve the certs directory or create it for another reason, for example because a part of
-its path is a file or the file system is read-only, or when `--certs-dir` is empty, it logs
+When it cannot create the certs directory for lack of permission, or may not search it, it logs
+`Unable to use certs directory` and loads the rest, `--tls-certificate`, `--tls-key` and `--tls-ca` among it. When it
+cannot resolve the certs directory or create it for another reason, for example because a part of its path is a file
+or the file system is read-only, or when `--certs-dir` is empty, it logs
 `Unable to load certs, console runs without TLS certificates`, starts without a certificate of its own, leaves out
 `--tls-certificate`, `--tls-key` and `--tls-ca`, and trusts only the certificates of the system. When it cannot
 create the `CAs` directory, it logs `Unable to create certs CA directory` unless a missing permission was the
