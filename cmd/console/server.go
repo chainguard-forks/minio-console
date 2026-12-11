@@ -24,6 +24,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -416,25 +417,32 @@ func checkCertificateFile(name string) error {
 // to the console's public certificates, as certs.ParsePublicCertFile parses
 // them, and reads the file once, where the base read it. A file it cannot
 // read or parse is left out as on the base, except when the certs
-// directory gave no certificate. Then the start stops at a name that is
-// there and cannot be read, a symbolic link to a path that is not there
-// among them, at a file that holds no PEM block at all, such as a pipe
-// whose writer sent nothing, and at a certificate block that cannot be
-// decoded or parsed, intermediates too. Without that the console could be
-// left on HTTP alone without a word, since the HTTPS listener is not
-// started without a certificate, or could serve a chain that lacks the
+// directory gave no certificate. Then the start stops at a name it cannot
+// read, unless the name is not there or is too long to be there: a
+// symbolic link to a path that is not there stops it, and so does a name
+// in a directory it may not search. It stops too at a file that holds no
+// PEM block at all, such as a pipe whose writer sent nothing, and at a
+// certificate block, labeled "CERTIFICATE" or "X509 CERTIFICATE", that
+// cannot be decoded or parsed, intermediates too. Without that the console
+// could be left on HTTP alone without a word, since the HTTPS listener is
+// not started without a certificate, or could serve a chain that lacks the
 // block, since the PEM decoder skips a block that it cannot decode when
-// another follows. Text after the blocks, and blocks of another type, do
-// not stop it; text after the blocks leaves it on HTTP as on the base. A name given in quotes is
-// read with its quotes, as on the base, and usually names no file.
+// another follows. Text after the blocks, and blocks of other types, do
+// not stop it; text after the blocks leaves it on HTTP as on the base. A
+// name given in quotes is read with its quotes, as on the base, and
+// usually names no file.
 func loadFlagPublicCerts(name string) error {
 	first := len(api.GlobalPublicCerts) == 0
 	data, err := os.ReadFile(name)
 	if err != nil {
-		// A name that is there stops the start, a symbolic link to a path
-		// that is not there too. A name that is not there, or that cannot
-		// be there, such as one too long, is left out as on the base.
-		if _, statErr := os.Lstat(name); first && statErr == nil {
+		// A name that is not there, or that cannot be there because it is
+		// too long, is left out as on the base. Any other name stops the
+		// start: one that is there, a symbolic link to a path that is not
+		// there among them, and one that cannot be looked up, such as a
+		// name in a directory that may not be searched.
+		_, statErr := os.Lstat(name)
+		absent := errors.Is(statErr, fs.ErrNotExist) || errors.Is(statErr, syscall.ENAMETOOLONG)
+		if first && !absent {
 			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
 		}
 		return nil
@@ -448,11 +456,13 @@ func loadFlagPublicCerts(name string) error {
 		if n, err = checkCertificateBlocks(data); err == nil {
 			trimmed, err = checkCertificateBlocks(bytes.TrimSpace(data))
 		}
-		// parsePublicCerts takes a block of any type, such as one labeled
-		// "X509 CERTIFICATE", which the check skips: the file holds no
-		// certificate only when it holds no PEM block at all. A block of
-		// another type with text after it leaves it on HTTP as on the base.
-		if block, _ := pem.Decode(data); err == nil && n == 0 && trimmed == 0 && block == nil {
+		// parsePublicCerts takes a block of any type: the file holds no
+		// certificate only when neither reading finds a PEM block at all.
+		// A block of another type with text after it leaves it on HTTP as
+		// on the base.
+		block, _ := pem.Decode(data)
+		trimmedBlock, _ := pem.Decode(bytes.TrimSpace(data))
+		if err == nil && n == 0 && trimmed == 0 && block == nil && trimmedBlock == nil {
 			err = errors.New("it holds no certificate")
 		}
 		if err != nil {
@@ -487,20 +497,29 @@ func parsePublicCerts(data []byte, name string) ([]*x509.Certificate, error) {
 	return x509Certs, nil
 }
 
-// checkCertificateBlocks decodes and parses each CERTIFICATE block of
+// checkCertificateBlocks decodes and parses each certificate block of
 // data, intermediates too, and returns an error for one that cannot be
-// decoded or parsed. A block starts, as encoding/pem reads it, at a line
-// that is "-----BEGIN CERTIFICATE-----" and ends at the next line that
+// decoded or parsed. A certificate block is labeled "CERTIFICATE", or
+// "X509 CERTIFICATE", the older label that the parse of the public
+// certificates takes too. A block starts, as encoding/pem reads it, at a
+// line that is "-----BEGIN <label>-----" and ends at the next line that
 // starts with "-----END ", with no other "-----BEGIN " line before it.
 // Blocks of other types, and text around the blocks, are skipped, even
 // text that names a PEM marker inside a line. It returns the number of
 // certificate blocks it checked.
 func checkCertificateBlocks(data []byte) (int, error) {
 	n := 0
-	const begin, end = "-----BEGIN CERTIFICATE-----", "\n-----END "
+	const end = "\n-----END "
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
-		if string(bytes.TrimRight(line, " \t\r")) != begin {
+		label := ""
+		switch string(bytes.TrimRight(line, " \t\r")) {
+		case "-----BEGIN CERTIFICATE-----":
+			label = "CERTIFICATE"
+		case "-----BEGIN X509 CERTIFICATE-----":
+			label = "X509 CERTIFICATE"
+		}
+		if label == "" {
 			data = rest
 			continue
 		}
@@ -519,7 +538,7 @@ func checkCertificateBlocks(data []byte) (int, error) {
 			return n, errors.New("it holds a certificate block that cannot be decoded")
 		}
 		block, _ := pem.Decode(data[:blockEnd])
-		if block == nil || block.Type != "CERTIFICATE" {
+		if block == nil || block.Type != label {
 			return n, errors.New("it holds a certificate block that cannot be decoded")
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {

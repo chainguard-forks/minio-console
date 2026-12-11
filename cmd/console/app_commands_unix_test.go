@@ -442,7 +442,8 @@ func TestQuotedCertificateThatNamesADanglingLinkStops(t *testing.T) {
 
 // A quoted certificate whose literal name cannot be there, being longer
 // than a file name may be, is left out as on the base: the listener loads
-// the pair without the quotes, and the start goes on.
+// the pair without the quotes, and the start goes on. The test guards
+// against a stop where the base went on, so it passes on the base too.
 func TestQuotedCertificateWithANameTooLongGoesOn(t *testing.T) {
 	keepCertGlobals(t)
 	dir := t.TempDir()
@@ -460,7 +461,9 @@ func TestQuotedCertificateWithANameTooLongGoesOn(t *testing.T) {
 
 // A certificate under another PEM label with text after it is left out of
 // the public certificates as on the base, which leaves the console on HTTP:
-// the file holds a PEM block, so it does not stop the start.
+// the file holds a PEM block, so it does not stop the start. The test
+// guards against a stop where the base went on, so it passes on the base
+// too.
 func TestQuotedCertificateWithAnotherLabelAndTextAfterGoesOn(t *testing.T) {
 	keepCertGlobals(t)
 	dir := t.TempDir()
@@ -478,4 +481,68 @@ func TestQuotedCertificateWithAnotherLabelAndTextAfterGoesOn(t *testing.T) {
 		"tls-key":         "tls.key",
 	})))
 	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// A quoted certificate whose literal name is in a directory that may not
+// be searched stops the start: the name cannot be looked up, which is not
+// the same as a name that is not there.
+func TestQuotedCertificateInADirectoryThatMayNotBeSearchedStops(t *testing.T) {
+	skipAsRoot(t)
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, filepath.Join("tls", "server.crt"), "tls.key")
+	leaf, err := os.ReadFile(filepath.Join("tls", "server.crt"))
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(`"tls`, `server.crt"`), string(leaf))
+	denyUntilCleanup(t, `"tls`, 0o600)
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls/server.crt"`,
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unable to load TLS certificate '"tls/server.crt"'`)
+}
+
+// A certificate labeled "X509 CERTIFICATE" with space before it is taken
+// by the parse of the public certificates, which trims the space, and turns
+// HTTPS on as on the base. The test guards against a stop where the base
+// went on, so it passes on the base too.
+func TestQuotedCertificateWithAnotherLabelAndSpaceBeforeIsTaken(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	leaf, err := os.ReadFile("tls.crt")
+	require.NoError(t, err)
+	block, _ := pem.Decode(leaf)
+	require.NotNil(t, block)
+	writeFile(t, `"tls.crt"`, " "+string(pem.EncodeToMemory(&pem.Block{Type: "X509 CERTIFICATE", Bytes: block.Bytes})))
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	})))
+	assert.Len(t, api.GlobalPublicCerts, 1)
+}
+
+// A block labeled "X509 CERTIFICATE" that does not parse stops the start,
+// as a block labeled "CERTIFICATE" does.
+func TestQuotedCertificateWithAnotherLabelThatDoesNotParseStops(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	writeFile(t, `"tls.crt"`, string(pem.EncodeToMemory(&pem.Block{Type: "X509 CERTIFICATE", Bytes: []byte("not DER")})))
+
+	err := loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unable to load TLS certificate '"tls.crt"'`)
 }
