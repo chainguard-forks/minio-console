@@ -18,6 +18,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/jessevdk/go-flags"
@@ -85,7 +86,7 @@ func TestCheckListenerPair(t *testing.T) {
 			setup: func(t *testing.T, dir string) []string {
 				writePair(t, filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
 				t.Setenv("TLS_PRIVATE_KEY", filepath.Join(dir, "tls.key"))
-				return []string{"--tls-certificate", `"` + filepath.Join(dir, "tls.crt") + `"`}
+				return []string{"--tls-certificate", strconv.Quote(filepath.Join(dir, "tls.crt"))}
 			},
 			https: true,
 		},

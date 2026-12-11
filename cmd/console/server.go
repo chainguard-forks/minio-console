@@ -24,7 +24,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -417,22 +416,25 @@ func checkCertificateFile(name string) error {
 // to the console's public certificates, as certs.ParsePublicCertFile parses
 // them, and reads the file once, where the base read it. A file it cannot
 // read or parse is left out as on the base, except when the certs
-// directory gave no certificate. Then the start stops at a file that is
-// there and cannot be read, at one in which neither the block check nor
-// the parse finds a certificate, such as a pipe whose writer sent nothing,
-// and at a certificate block that cannot be decoded or parsed,
-// intermediates too. Without that the console could be left on HTTP alone
-// without a word, since the HTTPS listener is not started without a
-// certificate, or could serve a chain that lacks the block, since the PEM
-// decoder skips a block that it cannot decode when another follows. Text
-// after the blocks, and blocks of another type, do not stop it; text after
-// the blocks leaves it on HTTP as on the base. A name given in quotes is
+// directory gave no certificate. Then the start stops at a name that is
+// there and cannot be read, a symbolic link to a path that is not there
+// among them, at a file that holds no PEM block at all, such as a pipe
+// whose writer sent nothing, and at a certificate block that cannot be
+// decoded or parsed, intermediates too. Without that the console could be
+// left on HTTP alone without a word, since the HTTPS listener is not
+// started without a certificate, or could serve a chain that lacks the
+// block, since the PEM decoder skips a block that it cannot decode when
+// another follows. Text after the blocks, and blocks of another type, do
+// not stop it; text after the blocks leaves it on HTTP as on the base. A name given in quotes is
 // read with its quotes, as on the base, and usually names no file.
 func loadFlagPublicCerts(name string) error {
 	first := len(api.GlobalPublicCerts) == 0
 	data, err := os.ReadFile(name)
 	if err != nil {
-		if first && !errors.Is(err, fs.ErrNotExist) {
+		// A name that is there stops the start, a symbolic link to a path
+		// that is not there too. A name that is not there, or that cannot
+		// be there, such as one too long, is left out as on the base.
+		if _, statErr := os.Lstat(name); first && statErr == nil {
 			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
 		}
 		return nil
@@ -447,8 +449,10 @@ func loadFlagPublicCerts(name string) error {
 			trimmed, err = checkCertificateBlocks(bytes.TrimSpace(data))
 		}
 		// parsePublicCerts takes a block of any type, such as one labeled
-		// "X509 CERTIFICATE", which the check skips.
-		if err == nil && n == 0 && trimmed == 0 && parseErr != nil {
+		// "X509 CERTIFICATE", which the check skips: the file holds no
+		// certificate only when it holds no PEM block at all. A block of
+		// another type with text after it leaves it on HTTP as on the base.
+		if block, _ := pem.Decode(data); err == nil && n == 0 && trimmed == 0 && block == nil {
 			err = errors.New("it holds no certificate")
 		}
 		if err != nil {

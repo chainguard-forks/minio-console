@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -541,8 +542,8 @@ func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
 				other := t.TempDir()
 				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
 				return map[string]string{
-					"tls-certificate": `"` + filepath.Join(other, "tls.crt") + `"`,
-					"tls-key":         `"` + filepath.Join(other, "tls.key") + `"`,
+					"tls-certificate": strconv.Quote(filepath.Join(other, "tls.crt")),
+					"tls-key":         strconv.Quote(filepath.Join(other, "tls.key")),
 				}
 			},
 			// As on the base, a quoted value usually names no file for the
@@ -629,7 +630,7 @@ func testChainThatDoesNotParse(t *testing.T, intermediate string, before, withPa
 	writeFile(t, certFile, chain)
 	keyFlag := keyFile
 	if quotedKey {
-		keyFlag = `"` + keyFile + `"`
+		keyFlag = strconv.Quote(keyFile)
 	}
 
 	err = loadAllCerts(serverContext(t, map[string]string{
@@ -660,7 +661,7 @@ func TestQuotedValueBesideAPairLeavesTheCAOut(t *testing.T) {
 			writePair(t, certFile, keyFile)
 			caFile := filepath.Join(other, "ca.crt")
 			ca := writePair(t, caFile, filepath.Join(other, "ca.key"))
-			keyFlag := map[string]string{`""`: `""`, "quoted": `"` + keyFile + `"`, "unquoted": keyFile}[key]
+			keyFlag := map[string]string{`""`: `""`, "quoted": strconv.Quote(keyFile), "unquoted": keyFile}[key]
 
 			require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
 				"certs-dir":       dir,

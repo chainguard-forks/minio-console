@@ -24,6 +24,8 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -230,7 +232,7 @@ func TestQuotedPipeKeyIsLeftToTheListener(t *testing.T) {
 	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
 		"certs-dir":       certsDir,
 		"tls-certificate": certFile,
-		"tls-key":         `"` + pipe + `"`,
+		"tls-key":         strconv.Quote(pipe),
 	})))
 
 	read := make(chan []byte, 1)
@@ -266,7 +268,7 @@ func TestQuotedPipeKeyKeepsTheCertificate(t *testing.T) {
 	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
 		"certs-dir":       filepath.Join(dir, "certs"),
 		"tls-certificate": certFile,
-		"tls-key":         `"` + pipe + `"`,
+		"tls-key":         strconv.Quote(pipe),
 	})))
 	assert.Len(t, api.GlobalPublicCerts, 1)
 
@@ -398,7 +400,9 @@ func TestQuotedCertificateThatNamesAnUnreadableFileStops(t *testing.T) {
 
 // The parse of the public certificates takes a certificate under any PEM
 // label, as certs.ParsePublicCertFile does: one labeled "X509 CERTIFICATE",
-// which the block check skips, still turns HTTPS on as on the base.
+// which the block check skips, still turns HTTPS on as on the base. The
+// test guards against a stop where the base went on, so it passes on the
+// base too.
 func TestQuotedCertificateWithAnotherLabelIsTaken(t *testing.T) {
 	keepCertGlobals(t)
 	dir := t.TempDir()
@@ -416,4 +420,62 @@ func TestQuotedCertificateWithAnotherLabelIsTaken(t *testing.T) {
 		"tls-key":         "tls.key",
 	})))
 	assert.Len(t, api.GlobalPublicCerts, 1)
+}
+
+// A quoted certificate whose literal name is a symbolic link to a path that
+// is not there stops the start: the name is there and cannot be read.
+func TestQuotedCertificateThatNamesADanglingLinkStops(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	require.NoError(t, os.Symlink(filepath.Join(dir, "missing.crt"), `"tls.crt"`))
+
+	err := loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unable to load TLS certificate '"tls.crt"'`)
+}
+
+// A quoted certificate whose literal name cannot be there, being longer
+// than a file name may be, is left out as on the base: the listener loads
+// the pair without the quotes, and the start goes on.
+func TestQuotedCertificateWithANameTooLongGoesOn(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	name := strings.Repeat("c", 251) + ".crt"
+	writePair(t, name, "tls.key")
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"` + name + `"`,
+		"tls-key":         "tls.key",
+	})))
+	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// A certificate under another PEM label with text after it is left out of
+// the public certificates as on the base, which leaves the console on HTTP:
+// the file holds a PEM block, so it does not stop the start.
+func TestQuotedCertificateWithAnotherLabelAndTextAfterGoesOn(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	leaf, err := os.ReadFile("tls.crt")
+	require.NoError(t, err)
+	block, _ := pem.Decode(leaf)
+	require.NotNil(t, block)
+	writeFile(t, `"tls.crt"`, string(pem.EncodeToMemory(&pem.Block{Type: "X509 CERTIFICATE", Bytes: block.Bytes}))+"a comment\n")
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": `"tls.crt"`,
+		"tls-key":         "tls.key",
+	})))
+	assert.Empty(t, api.GlobalPublicCerts)
 }

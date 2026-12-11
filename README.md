@@ -222,20 +222,20 @@ finds in these places when it starts:
    the certs directory has a pair of its own: without one, it does not read the domain directories;
  - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
    the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
-   certs directory gives it no certificate, the `--tls-certificate` file, when it is there, must be readable and hold
-   a certificate, also when it is a pipe whose writer sends nothing, and each certificate block in it, intermediates
-   too, must decode and parse; text after the blocks and blocks of another type do not stop it, and text after the
-   blocks leaves the console on HTTP alone, as before. A value given in double quotes is loaded without them, as the
-   HTTPS listener loads it, when something is left. As before, though, the certificates manager and the list of
-   certificates that turns HTTPS on read the value with its quotes, which usually names no file. Where a file has
-   that name, its blocks are checked as above; otherwise a certificate given so adds none to that list, so that
-   without one from the certs directory the console stays on HTTP alone; and when both flags are given beside a pair
-   in the certs directory, the manager's error is logged with `Unable to load certs`, and the console goes on without
-   loading `--tls-ca`. A certificate or key that is a named pipe, a socket or a character device can be read once
-   only, and the console reads it only where earlier versions did. One that fails to load may then be found only when
-   the HTTPS listener starts, after the HTTP listener has started, and the console stops there and logs
-   `error serving API`. When only one of the two is such a path, the other must be readable and hold a certificate or
-   a private key in PEM form that can be parsed;
+   certs directory gives it no certificate, the `--tls-certificate` file, when its name is there (a symbolic link to
+   a path that is not there too), must be readable and hold a PEM block, also when it is a pipe whose writer sends
+   nothing, and each certificate block in it, intermediates too, must decode and parse; text after the blocks and
+   blocks of another type do not stop it, and text after the blocks leaves the console on HTTP alone, as before. A
+   value given in double quotes is loaded without them, as the HTTPS listener loads it, when something is left. As
+   before, though, the certificates manager and the list of certificates that turns HTTPS on read the value with its
+   quotes, which usually names no file. Where a file has that name, its blocks are checked as above; otherwise a
+   certificate given so adds none to that list, so that without one from the certs directory the console stays on
+   HTTP alone; and when both flags are given beside a pair in the certs directory, the manager's error is logged with
+   `Unable to load certs`, and the console goes on without loading `--tls-ca`. A certificate or key that is a named
+   pipe, a socket or a character device can be read once only, and the console reads it only where earlier versions
+   did. One that fails to load may then be found only when the HTTPS listener starts, after the HTTP listener has
+   started, and the console stops there and logs `error serving API`. When only one of the two is such a path, the
+   other must be readable and hold a certificate or a private key in PEM form that can be parsed;
  - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
    directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
    allowed to read.
