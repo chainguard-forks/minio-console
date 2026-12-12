@@ -223,7 +223,8 @@ finds in these places when it starts:
  - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
    the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
    certs directory gives it no certificate, the `--tls-certificate` file must be readable, unless its name is not
-   there or is too long to be there, and must hold a PEM block, also when it is a pipe whose writer sends nothing,
+   there or cannot be there (it is too long, its path runs through a file that is not a directory, or loops through
+   symbolic links), and must hold a PEM block, also when it is a pipe whose writer sends nothing,
    and each certificate block in it (labeled `CERTIFICATE`, or `X509 CERTIFICATE` as older files have it),
    intermediates too, must decode and parse; text after the blocks and blocks of another type do not stop it, and
    text after the blocks leaves the console on HTTP alone, as before. A value given in double quotes is loaded

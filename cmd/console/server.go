@@ -418,7 +418,8 @@ func checkCertificateFile(name string) error {
 // them, and reads the file once, where the base read it. A file it cannot
 // read or parse is left out as on the base, except when the certs
 // directory gave no certificate. Then the start stops at a name it cannot
-// read, unless the name is not there or is too long to be there: a
+// read, unless the name is not there or cannot be there (too long, under
+// a file that is not a directory, or in a loop of symbolic links): a
 // symbolic link to a path that is not there stops it, and so does a name
 // in a directory it may not search. It stops too at a file that holds no
 // PEM block at all, such as a pipe whose writer sent nothing, and at a
@@ -435,13 +436,16 @@ func loadFlagPublicCerts(name string) error {
 	first := len(api.GlobalPublicCerts) == 0
 	data, err := os.ReadFile(name)
 	if err != nil {
-		// A name that is not there, or that cannot be there because it is
-		// too long, is left out as on the base. Any other name stops the
-		// start: one that is there, a symbolic link to a path that is not
-		// there among them, and one that cannot be looked up, such as a
+		// A name that is not there, or that cannot be there, is left out as
+		// on the base: a name too long to be there, one whose path runs
+		// through a file that is not a directory, and one whose path loops
+		// through symbolic links. Any other name stops the start: one that
+		// is there, a symbolic link to a path that is not there among them,
+		// and one that cannot be looked up for another reason, such as a
 		// name in a directory that may not be searched.
 		_, statErr := os.Lstat(name)
-		absent := errors.Is(statErr, fs.ErrNotExist) || errors.Is(statErr, syscall.ENAMETOOLONG)
+		absent := errors.Is(statErr, fs.ErrNotExist) || errors.Is(statErr, syscall.ENAMETOOLONG) ||
+			errors.Is(statErr, syscall.ENOTDIR) || errors.Is(statErr, syscall.ELOOP)
 		if first && !absent {
 			return fmt.Errorf("unable to load TLS certificate '%s': %w", name, err)
 		}

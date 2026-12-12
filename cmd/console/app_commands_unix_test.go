@@ -400,7 +400,8 @@ func TestQuotedCertificateThatNamesAnUnreadableFileStops(t *testing.T) {
 
 // The parse of the public certificates takes a certificate under any PEM
 // label, as certs.ParsePublicCertFile does: one labeled "X509 CERTIFICATE",
-// which the block check skips, still turns HTTPS on as on the base. The
+// whose blocks the block check decodes and parses as it does those labeled
+// "CERTIFICATE", still turns HTTPS on as on the base. The
 // test guards against a stop where the base went on, so it passes on the
 // base too.
 func TestQuotedCertificateWithAnotherLabelIsTaken(t *testing.T) {
@@ -454,6 +455,47 @@ func TestQuotedCertificateWithANameTooLongGoesOn(t *testing.T) {
 	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
 		"certs-dir":       filepath.Join(dir, "certs"),
 		"tls-certificate": `"` + name + `"`,
+		"tls-key":         "tls.key",
+	})))
+	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// A quoted certificate whose literal name runs through a regular file, as
+// `"tls/server.crt"` does where a file is named `"tls`, cannot be there, and
+// is left out as on the base: the listener loads the pair without the
+// quotes, and the start goes on. The test guards against a stop where the
+// base went on, so it passes on the base too.
+func TestQuotedCertificateUnderARegularFileGoesOn(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.Mkdir("tls", 0o700))
+	writePair(t, filepath.Join("tls", "server.crt"), "tls.key")
+	require.NoError(t, os.WriteFile(`"tls`, []byte("not a directory"), 0o600))
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": strconv.Quote(filepath.Join("tls", "server.crt")),
+		"tls-key":         "tls.key",
+	})))
+	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// A quoted certificate whose literal name runs through a symbolic link that
+// points at itself cannot be there either, and is left out as on the base.
+// The test guards against a stop where the base went on, so it passes on
+// the base too.
+func TestQuotedCertificateInALoopOfLinksGoesOn(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.Mkdir("tls", 0o700))
+	writePair(t, filepath.Join("tls", "server.crt"), "tls.key")
+	require.NoError(t, os.Symlink(`"tls`, `"tls`))
+
+	require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": strconv.Quote(filepath.Join("tls", "server.crt")),
 		"tls-key":         "tls.key",
 	})))
 	assert.Empty(t, api.GlobalPublicCerts)
