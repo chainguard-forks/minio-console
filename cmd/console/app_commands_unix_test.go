@@ -486,13 +486,21 @@ func TestQuotedCertificateWithAPublicKeyAloneStops(t *testing.T) {
 		_ = pem.Encode(f, &pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	}()
 
-	err = loadAllCerts(serverContext(t, map[string]string{
-		"certs-dir":       filepath.Join(dir, "certs"),
-		"tls-certificate": strconv.Quote("tls.crt"),
-		"tls-key":         "tls.key",
-	}))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "it holds no certificate")
+	done := make(chan error, 1)
+	go func() {
+		done <- loadAllCerts(serverContext(t, map[string]string{
+			"certs-dir":       filepath.Join(dir, "certs"),
+			"tls-certificate": strconv.Quote("tls.crt"),
+			"tls-key":         "tls.key",
+		}))
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "it holds no certificate")
+	case <-time.After(10 * time.Second):
+		t.Fatal("loadAllCerts waits on the certificate pipe")
+	}
 	assert.Empty(t, api.GlobalPublicCerts)
 }
 

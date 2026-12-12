@@ -223,21 +223,22 @@ finds in these places when it starts:
  - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
    the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
    certs directory gives it no certificate, the `--tls-certificate` file must be readable, unless its name is not
-   there or cannot be there (it is too long, its path runs through a file that is not a directory, or loops through
-   symbolic links), and must hold a certificate, under any PEM label, also when it is a pipe whose writer sends nothing (a public key alone is no certificate),
-   and each certificate block in it (labeled `CERTIFICATE`, or `X509 CERTIFICATE` as older files have it),
-   intermediates too, must decode and parse; text after the blocks and blocks of another type beside a certificate do not stop it, and
-   text after the blocks leaves the console on HTTP alone, as before. A value given in double quotes is loaded
-   without them, as the HTTPS listener loads it, when something is left. As before, though, the certificates manager
-   and the list of certificates that turns HTTPS on read the value with its quotes, which usually names no file.
-   Where a file has that name, its blocks are checked as above; otherwise a certificate given so adds none to that
-   list, so that without one from the certs directory the console stays on HTTP alone; and when both flags are given
-   beside a pair in the certs directory, the manager's error is logged with `Unable to load certs`, and the console
-   goes on without loading `--tls-ca`. A certificate or key that is a named pipe, a socket or a character device can
-   be read once only, and the console reads it only where earlier versions did. One that fails to load may then be
-   found only when the HTTPS listener starts, after the HTTP listener has started, and the console stops there and
-   logs `error serving API`. When only one of the two is such a path, the other must be readable and hold a
-   certificate or a private key in PEM form that can be parsed;
+   there or cannot be there (it is too long, its path runs through a file that is not a directory or loops through
+   symbolic links, or, on Windows, no file may have it, as with a name in double quotes), and must hold a
+   certificate, under any PEM label, also when it is a pipe whose writer sends nothing (a public key alone is no
+   certificate), and each certificate block in it (labeled `CERTIFICATE`, or `X509 CERTIFICATE` as older files have
+   it), intermediates too, must decode and parse; text after the blocks and blocks of another type beside a
+   certificate do not stop it, and text after the blocks leaves the console on HTTP alone, as before. A value given
+   in double quotes is loaded without them, as the HTTPS listener loads it, when something is left. As before,
+   though, the certificates manager and the list of certificates that turns HTTPS on read the value with its quotes,
+   which usually names no file. Where a file has that name, its blocks are checked as above; otherwise a certificate
+   given so adds none to that list, so that without one from the certs directory the console stays on HTTP alone; and
+   when both flags are given beside a pair in the certs directory, the manager's error is logged with
+   `Unable to load certs`, and the console goes on without loading `--tls-ca`. A certificate or key that is a named
+   pipe, a socket or a character device can be read once only, and the console reads it only where earlier versions
+   did. One that fails to load may then be found only when the HTTPS listener starts, after the HTTP listener has
+   started, and the console stops there and logs `error serving API`. When only one of the two is such a path, the
+   other must be readable and hold a certificate or a private key in PEM form that can be parsed;
  - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
    directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
    allowed to read.
