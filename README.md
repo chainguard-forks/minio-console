@@ -214,7 +214,43 @@ finds in these places when it starts:
  - its own certificate: `public.crt` in `~/.console/certs` or in `<dir>`, when `private.key` is there too;
  - the file given with `--tls-ca`.
 
-If `console server` logs `Unable to load certs` when it starts, it may have left out some or all of these places.
+`console server` does not start, and logs `Unable to load certs`, when one of these fails to load:
+
+ - `public.crt` and `private.key`, when both are in the certs directory, also when one of them is a symbolic link
+   that cannot be followed or is not a file;
+ - `public.crt` and `private.key` in one of its domain directories, such as `<dir>/example.com`, in the same way, when
+   the certs directory has a pair of its own: without one, it does not read the domain directories;
+ - the certificate and key given with `--tls-certificate` and `--tls-key`, and, when it has a certificate of its own,
+   the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
+   certs directory gives it no certificate, the `--tls-certificate` file must be readable, unless its name is not
+   there or cannot be there (it is too long, its path runs through a file that is not a directory or loops through
+   symbolic links, or, on Windows, no file may have it, as with a name in double quotes), and must hold a
+   certificate, under any PEM label, also when it is a pipe whose writer sends nothing (a public key alone is no
+   certificate), and each certificate block in it (labeled `CERTIFICATE`, or `X509 CERTIFICATE` as older files have
+   it), intermediates too, must decode and parse; text after the blocks and blocks of another type beside a
+   certificate do not stop it, and text after the blocks leaves the console on HTTP alone, as before. A value given
+   in double quotes is loaded without them, as the HTTPS listener loads it, when something is left. As before,
+   though, the certificates manager and the list of certificates that turns HTTPS on read the value with its quotes,
+   which usually names no file. Where a file has that name, its blocks are checked as above; otherwise a certificate
+   given so adds none to that list, so that without one from the certs directory the console stays on HTTP alone; and
+   when both flags are given beside a pair in the certs directory, the manager's error is logged with
+   `Unable to load certs`, and the console goes on without loading `--tls-ca`. A certificate or key that is a named
+   pipe, a socket or a character device can be read once only, and the console reads it only where earlier versions
+   did. One that fails to load may then be found only when the HTTPS listener starts, after the HTTP listener has
+   started, and the console stops there and logs `error serving API`. When only one of the two is such a path, the
+   other must be readable and hold a certificate or a private key in PEM form that can be parsed;
+ - the `CAs` path, when it is there and cannot be read, is a file with no certificate in it, is neither a file nor a
+   directory, or is a symbolic link to a path that is not there, and a file in the `CAs` directory that it is not
+   allowed to read.
+
+When it cannot create the certs directory for lack of permission, or may not search it, it logs
+`Unable to use certs directory` and loads the rest, `--tls-certificate`, `--tls-key` and `--tls-ca` among it. When it
+cannot resolve the certs directory or create it for another reason, for example because a part of its path is a file
+or the file system is read-only, or when `--certs-dir` is empty, it logs
+`Unable to load certs, console runs without TLS certificates`, starts without a certificate of its own, leaves out
+`--tls-certificate`, `--tls-key` and `--tls-ca`, and trusts only the certificates of the system. When it cannot
+create the `CAs` directory, it logs `Unable to create certs CA directory` unless a missing permission was the
+reason, and goes on as above: it loads the rest when the `CAs` path is not there or holds certificates.
 
 On Linux, `console server` reads the certificates of the system once, from the places that Go reads them from.
 `SSL_CERT_FILE` names a file that is read instead of the system's file, and `SSL_CERT_DIR` a list of
