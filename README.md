@@ -224,9 +224,9 @@ finds in these places when it starts:
    the ones that `TLS_CERTIFICATE` and `TLS_PRIVATE_KEY` give in place of a flag that is not given at all. When the
    certs directory gives it no certificate, the `--tls-certificate` file must be readable, unless its name is not
    there or cannot be there (it is too long, its path runs through a file that is not a directory, or loops through
-   symbolic links), and must hold a PEM block, also when it is a pipe whose writer sends nothing,
+   symbolic links), and must hold a certificate, under any PEM label, also when it is a pipe whose writer sends nothing (a public key alone is no certificate),
    and each certificate block in it (labeled `CERTIFICATE`, or `X509 CERTIFICATE` as older files have it),
-   intermediates too, must decode and parse; text after the blocks and blocks of another type do not stop it, and
+   intermediates too, must decode and parse; text after the blocks and blocks of another type beside a certificate do not stop it, and
    text after the blocks leaves the console on HTTP alone, as before. A value given in double quotes is loaded
    without them, as the HTTPS listener loads it, when something is left. As before, though, the certificates manager
    and the list of certificates that turns HTTPS on read the value with its quotes, which usually names no file.

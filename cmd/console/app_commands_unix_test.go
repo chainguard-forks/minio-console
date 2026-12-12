@@ -19,6 +19,8 @@ package main
 
 import (
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -442,8 +444,9 @@ func TestQuotedCertificateThatNamesADanglingLinkStops(t *testing.T) {
 }
 
 // A quoted certificate whose literal name cannot be there, being longer
-// than a file name may be, is left out as on the base: the listener loads
-// the pair without the quotes, and the start goes on. The test guards
+// than a file name may be, is left out as on the base: the pair loads
+// without the quotes, the list of certificates that turns HTTPS on stays
+// empty, and the start goes on, on HTTP alone. The test guards
 // against a stop where the base went on, so it passes on the base too.
 func TestQuotedCertificateWithANameTooLongGoesOn(t *testing.T) {
 	keepCertGlobals(t)
@@ -460,10 +463,67 @@ func TestQuotedCertificateWithANameTooLongGoesOn(t *testing.T) {
 	assert.Empty(t, api.GlobalPublicCerts)
 }
 
+// A quoted certificate whose file holds a public key alone, and no
+// certificate, stops the start: the parse of the public certificates fails
+// on it, and the console would otherwise go on HTTP alone without a word.
+// It runs through a pipe, read once, as a regular file would be.
+func TestQuotedCertificateWithAPublicKeyAloneStops(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	require.NoError(t, err)
+	require.NoError(t, syscall.Mkfifo(`"tls.crt"`, 0o600))
+	go func() {
+		f, err := os.OpenFile(`"tls.crt"`, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		_ = pem.Encode(f, &pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	}()
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": strconv.Quote("tls.crt"),
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "it holds no certificate")
+	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// A quoted certificate whose regular file holds a public key alone stops
+// the start the same way.
+func TestQuotedCertificateFileWithAPublicKeyAloneStops(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writePair(t, "tls.crt", "tls.key")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(`"tls.crt"`, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
+
+	err = loadAllCerts(serverContext(t, map[string]string{
+		"certs-dir":       filepath.Join(dir, "certs"),
+		"tls-certificate": strconv.Quote("tls.crt"),
+		"tls-key":         "tls.key",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "it holds no certificate")
+	assert.Empty(t, api.GlobalPublicCerts)
+}
+
 // A quoted certificate whose literal name runs through a regular file, as
 // `"tls/server.crt"` does where a file is named `"tls`, cannot be there, and
-// is left out as on the base: the listener loads the pair without the
-// quotes, and the start goes on. The test guards against a stop where the
+// is left out as on the base: the pair loads without the quotes, the list
+// of certificates that turns HTTPS on stays empty, and the start goes on,
+// on HTTP alone. The test guards against a stop where the
 // base went on, so it passes on the base too.
 func TestQuotedCertificateUnderARegularFileGoesOn(t *testing.T) {
 	keepCertGlobals(t)

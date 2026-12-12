@@ -422,14 +422,15 @@ func checkCertificateFile(name string) error {
 // a file that is not a directory, or in a loop of symbolic links): a
 // symbolic link to a path that is not there stops it, and so does a name
 // in a directory it may not search. It stops too at a file that holds no
-// PEM block at all, such as a pipe whose writer sent nothing, and at a
-// certificate block, labeled "CERTIFICATE" or "X509 CERTIFICATE", that
+// certificate, under any PEM label, such as a pipe whose writer sent
+// nothing or a file that holds a public key alone, and at a certificate
+// block, labeled "CERTIFICATE" or "X509 CERTIFICATE", that
 // cannot be decoded or parsed, intermediates too. Without that the console
 // could be left on HTTP alone without a word, since the HTTPS listener is
 // not started without a certificate, or could serve a chain that lacks the
 // block, since the PEM decoder skips a block that it cannot decode when
-// another follows. Text after the blocks, and blocks of other types, do
-// not stop it; text after the blocks leaves it on HTTP as on the base. A
+// another follows. Text after the blocks, and blocks of other types beside
+// a certificate, do not stop it; text after the blocks leaves it on HTTP as on the base. A
 // name given in quotes is read with its quotes, as on the base, and
 // usually names no file.
 func loadFlagPublicCerts(name string) error {
@@ -460,13 +461,11 @@ func loadFlagPublicCerts(name string) error {
 		if n, err = checkCertificateBlocks(data); err == nil {
 			trimmed, err = checkCertificateBlocks(bytes.TrimSpace(data))
 		}
-		// parsePublicCerts takes a block of any type: the file holds no
-		// certificate only when neither reading finds a PEM block at all.
-		// A block of another type with text after it leaves it on HTTP as
-		// on the base.
-		block, _ := pem.Decode(data)
-		trimmedBlock, _ := pem.Decode(bytes.TrimSpace(data))
-		if err == nil && n == 0 && trimmed == 0 && block == nil && trimmedBlock == nil {
+		// parsePublicCerts takes a certificate under any PEM label: the file
+		// holds no certificate when neither reading finds a block, of any
+		// type, that parses as one. A certificate of another type with text
+		// after it leaves it on HTTP as on the base.
+		if err == nil && n == 0 && trimmed == 0 && !holdsCertificate(data) && !holdsCertificate(bytes.TrimSpace(data)) {
 			err = errors.New("it holds no certificate")
 		}
 		if err != nil {
@@ -477,6 +476,20 @@ func loadFlagPublicCerts(name string) error {
 		api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
 	}
 	return nil
+}
+
+// holdsCertificate reports whether a PEM block of data, under any label,
+// parses as an X.509 certificate.
+func holdsCertificate(data []byte) bool {
+	for {
+		var block *pem.Block
+		if block, data = pem.Decode(data); block == nil {
+			return false
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err == nil {
+			return true
+		}
+	}
 }
 
 // parsePublicCerts parses data as certs.ParsePublicCertFile parses the
