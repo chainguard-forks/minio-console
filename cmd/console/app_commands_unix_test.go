@@ -126,9 +126,9 @@ func TestStartServerStopsOnCAsPathThatIsAPipe(t *testing.T) {
 	}
 }
 
-// A CAs path that is a block device stops the start without being read, as
-// it was never read before. The test links the CAs path to a block device
-// of the system, and is skipped where it finds none.
+// A CAs path that is a block device stops the start without being read. The
+// test links the CAs path to a block device of the system, and is skipped
+// where it finds none that this user cannot open.
 func TestStartServerStopsOnCAsPathThatIsABlockDevice(t *testing.T) {
 	var device string
 	entries, _ := os.ReadDir("/dev")
@@ -141,6 +141,12 @@ func TestStartServerStopsOnCAsPathThatIsABlockDevice(t *testing.T) {
 	}
 	if device == "" {
 		t.Skip("no block device in /dev")
+	}
+	// Code without the guard would read the whole device; it is safe to run
+	// only where the device cannot be opened.
+	if f, err := os.Open(device); err == nil {
+		f.Close()
+		t.Skipf("%s can be opened by this user", device)
 	}
 	keepCertGlobals(t)
 	dir := t.TempDir()
