@@ -154,11 +154,12 @@ func loadAllCerts(ctx *cli.Context) error {
 		api.LogError("Unable to use certs directory, console loads nothing from it: %v", err)
 	}
 
-	// A CAs path that is a file is loaded as a file of certificates, and one
-	// that can be read once only, such as a pipe, is not read, as before. A
-	// CAs directory that cannot be created holds nothing to load.
+	// A CAs path that is a file is loaded as a file of certificates; one that
+	// is neither a file nor a directory, such as a pipe or a device, is not
+	// read, as before. A CAs directory that cannot be created holds nothing
+	// to load.
 	if info, statErr := os.Stat(certs.GlobalCertsCADir.Get()); statErr == nil && !info.IsDir() {
-		if readOnce(certs.GlobalCertsCADir.Get()) {
+		if !info.Mode().IsRegular() {
 			return fmt.Errorf("unable to load the CAs at %s: it is neither a file nor a directory", certs.GlobalCertsCADir.Get())
 		}
 	} else if err = certs.MkdirAllIgnorePerm(certs.GlobalCertsCADir.Get()); err != nil {

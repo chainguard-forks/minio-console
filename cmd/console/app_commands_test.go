@@ -251,7 +251,7 @@ func TestLoadAllCertsWithoutCertsDir(t *testing.T) {
 
 // A CAs path that is a file of certificates is loaded as such, without a
 // log line, beside the console's own certificate.
-func TestLoadAllCertsWhenCAsCannotBeCreated(t *testing.T) {
+func TestLoadAllCertsWithACAsFile(t *testing.T) {
 	keepCertGlobals(t)
 	dir := t.TempDir()
 	writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
