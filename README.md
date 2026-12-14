@@ -224,10 +224,11 @@ When it starts, `console server` handles these places as follows:
    is loaded; one that cannot be resolved or created for another reason is logged, and the console starts without
    certificates;
  - a certificate or key that is a named pipe, a socket or a character device is read only where earlier versions
-   read it, since it can be read once only. When the certs directory has a pair of its own, one that fails to load
-   stops the start with `Unable to load certs`. Otherwise one that fails to load stops the console with
-   `error serving API` when the HTTPS listener starts, and a certificate that sends none leaves the console on HTTP
-   alone, as before.
+   read it, since it can be read once only, and the pair it belongs to is checked only where it is read. A pair that
+   holds one and fails to load stops the start with `Unable to load certs` only when it fails where the console reads
+   it first; otherwise, as before, only the HTTPS listener finds it, and the console may then stop with
+   `error serving API`, wait for the pipe to be written again, or, when the certificate sends none, stay on HTTP
+   alone.
 
 On Linux, `console server` reads the certificates of the system once, from the places that Go reads them from.
 `SSL_CERT_FILE` names a file that is read instead of the system's file, and `SSL_CERT_DIR` a list of

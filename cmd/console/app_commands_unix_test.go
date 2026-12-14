@@ -125,3 +125,28 @@ func TestStartServerStopsOnCAsPathThatIsAPipe(t *testing.T) {
 		t.Fatal("the start waits on the CAs pipe")
 	}
 }
+
+// A CAs path that is a block device stops the start without being read, as
+// it was never read before. The test links the CAs path to a block device
+// of the system, and is skipped where it finds none.
+func TestStartServerStopsOnCAsPathThatIsABlockDevice(t *testing.T) {
+	var device string
+	entries, _ := os.ReadDir("/dev")
+	for _, e := range entries {
+		info, err := os.Stat(filepath.Join("/dev", e.Name()))
+		if err == nil && info.Mode()&os.ModeDevice != 0 && info.Mode()&os.ModeCharDevice == 0 {
+			device = filepath.Join("/dev", e.Name())
+			break
+		}
+	}
+	if device == "" {
+		t.Skip("no block device in /dev")
+	}
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	require.NoError(t, os.Symlink(device, filepath.Join(dir, certs.CertsCADir)))
+
+	err := StartServer(serverContext(t, map[string]string{"certs-dir": dir}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is neither a file nor a directory")
+}
