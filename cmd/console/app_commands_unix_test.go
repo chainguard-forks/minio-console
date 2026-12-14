@@ -26,6 +26,7 @@ import (
 
 	"github.com/jessevdk/go-flags"
 	"github.com/minio/console/api"
+	"github.com/minio/console/pkg/certs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,4 +106,22 @@ func TestPipeCertificateThatSendsNothingIsLeftToTheListener(t *testing.T) {
 		t.Fatal("the pipe was not read")
 	}
 	assert.Empty(t, api.GlobalPublicCerts)
+}
+
+// A CAs path that is a named pipe stops the start without being read: the
+// start does not wait for a writer.
+func TestStartServerStopsOnCAsPathThatIsAPipe(t *testing.T) {
+	keepCertGlobals(t)
+	dir := t.TempDir()
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, certs.CertsCADir), 0o600))
+
+	done := make(chan error, 1)
+	go func() { done <- StartServer(serverContext(t, map[string]string{"certs-dir": dir})) }()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "is neither a file nor a directory")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start waits on the CAs pipe")
+	}
 }

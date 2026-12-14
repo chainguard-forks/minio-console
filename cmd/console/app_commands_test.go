@@ -249,9 +249,8 @@ func TestLoadAllCertsWithoutCertsDir(t *testing.T) {
 	assert.Empty(t, api.GlobalPublicCerts)
 }
 
-// A CAs directory that cannot be created does not keep the console's own
-// certificate from loading. A CAs path that is a file of certificates is
-// loaded as such.
+// A CAs path that is a file of certificates is loaded as such, without a
+// log line, beside the console's own certificate.
 func TestLoadAllCertsWhenCAsCannotBeCreated(t *testing.T) {
 	keepCertGlobals(t)
 	dir := t.TempDir()
@@ -263,7 +262,7 @@ func TestLoadAllCertsWhenCAsCannotBeCreated(t *testing.T) {
 
 	err := loadAllCerts(serverContext(t, map[string]string{"certs-dir": dir}))
 	require.NoError(t, err)
-	assert.Len(t, logged, 1)
+	assert.Empty(t, logged)
 	assert.Len(t, api.GlobalPublicCerts, 1)
 	require.NotNil(t, api.GlobalRootCAs)
 	_, err = ca.Verify(x509.VerifyOptions{Roots: api.GlobalRootCAs})
