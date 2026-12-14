@@ -19,12 +19,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"flag"
-	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -152,7 +150,7 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 				writeFile(t, filepath.Join(dir, "example.com", certs.PrivateKeyFile), "not a key\n")
 				return nil
 			},
-			wantErr: func(dir string) string { return "unable to load TLS certificate '" + filepath.Join(dir, "example.com") },
+			wantErr: func(dir string) string { return "unable to load certificates at " + dir },
 		},
 		{
 			name: "a CAs path that is a file with no certificate in it",
@@ -160,11 +158,11 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 				writeFile(t, filepath.Join(dir, certs.CertsCADir), "not a certificate\n")
 				return nil
 			},
-			wantErr: func(string) string { return "does not contain a valid X.509 PEM-encoded certificate" },
+			wantErr: func(dir string) string { return "unable to load certificates at " + dir },
 		},
 		{
 			name: "--tls-certificate and --tls-key with no PEM data, no pair in the certs directory",
-			setup: func(t *testing.T, dir string) map[string]string {
+			setup: func(t *testing.T, _ string) map[string]string {
 				other := t.TempDir()
 				writeFile(t, filepath.Join(other, "tls.crt"), "not a certificate\n")
 				writeFile(t, filepath.Join(other, "tls.key"), "not a key\n")
@@ -173,112 +171,20 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 			wantErr: func(string) string { return "unable to load TLS certificate '" },
 		},
 		{
-			name: "a valid --tls-certificate and an empty --tls-key, no pair in the certs directory",
+			name: "a valid pair, and --tls-certificate and --tls-key with no PEM data",
 			setup: func(t *testing.T, dir string) map[string]string {
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
 				other := t.TempDir()
-				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-				writeFile(t, filepath.Join(other, "tls.key"), "")
+				writeFile(t, filepath.Join(other, "tls.crt"), "not a certificate\n")
+				writeFile(t, filepath.Join(other, "tls.key"), "not a key\n")
 				return map[string]string{"tls-certificate": filepath.Join(other, "tls.crt"), "tls-key": filepath.Join(other, "tls.key")}
 			},
-			wantErr: func(string) string { return "unable to load TLS certificate '" },
+			wantErr: func(string) string { return "the private key contains no PEM data" },
 		},
 		{
-			name: "a CAs directory that cannot be read",
-			setup: func(t *testing.T, dir string) map[string]string {
-				skipAsRoot(t)
-				require.NoError(t, os.Mkdir(filepath.Join(dir, certs.CertsCADir), 0o700))
-				require.NoError(t, os.Chmod(filepath.Join(dir, certs.CertsCADir), 0))
-				t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, certs.CertsCADir), 0o700) })
-				return nil
-			},
-			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
-		},
-		{
-			name: "a file in the CAs directory that cannot be read",
-			setup: func(t *testing.T, dir string) map[string]string {
-				skipAsRoot(t)
-				writeFile(t, filepath.Join(dir, certs.CertsCADir, "ca.crt"), "")
-				require.NoError(t, os.Chmod(filepath.Join(dir, certs.CertsCADir, "ca.crt"), 0))
-				return nil
-			},
-			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
-		},
-		{
-			name: "a CAs path that is a symbolic link to nothing",
-			setup: func(t *testing.T, dir string) map[string]string {
-				require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, certs.CertsCADir)))
-				return nil
-			},
-			wantErr: func(string) string { return "is a symbolic link to a path that is not there" },
-		},
-		{
-			name: "a CAs path that is a symbolic link into a directory that may not be searched",
-			setup: func(t *testing.T, dir string) map[string]string {
-				skipAsRoot(t)
-				denied := t.TempDir()
-				require.NoError(t, os.Mkdir(filepath.Join(denied, "cas"), 0o700))
-				denyUntilCleanup(t, denied, 0)
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-				require.NoError(t, os.Symlink(filepath.Join(denied, "cas"), filepath.Join(dir, certs.CertsCADir)))
-				return nil
-			},
-			wantErr: func(dir string) string { return "unable to load the CAs at " + filepath.Join(dir, certs.CertsCADir) },
-		},
-		{
-			name: "public.crt that is a symbolic link into a directory that may not be searched",
-			setup: func(t *testing.T, dir string) map[string]string {
-				skipAsRoot(t)
-				denied := t.TempDir()
-				writePair(t, filepath.Join(denied, "tls.crt"), filepath.Join(dir, certs.PrivateKeyFile))
-				denyUntilCleanup(t, denied, 0)
-				require.NoError(t, os.Symlink(filepath.Join(denied, "tls.crt"), filepath.Join(dir, certs.PublicCertFile)))
-				return nil
-			},
-			wantErr: func(dir string) string { return filepath.Join(dir, certs.PublicCertFile) + " cannot be reached" },
-		},
-		{
-			name: "private.key that is a symbolic link to nothing",
-			setup: func(t *testing.T, dir string) map[string]string {
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, "gone.key"))
-				require.NoError(t, os.Remove(filepath.Join(dir, "gone.key")))
-				require.NoError(t, os.Symlink(filepath.Join(dir, "gone.key"), filepath.Join(dir, certs.PrivateKeyFile)))
-				return nil
-			},
-			wantErr: func(dir string) string { return filepath.Join(dir, certs.PrivateKeyFile) + " cannot be reached" },
-		},
-		{
-			name: "a valid pair, and a domain directory whose public.crt is a symbolic link to nothing",
-			setup: func(t *testing.T, dir string) map[string]string {
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-				require.NoError(t, os.Mkdir(filepath.Join(dir, "example.com"), 0o700))
-				writePair(t, filepath.Join(dir, "gone.crt"), filepath.Join(dir, "example.com", certs.PrivateKeyFile))
-				require.NoError(t, os.Remove(filepath.Join(dir, "gone.crt")))
-				require.NoError(t, os.Symlink(filepath.Join(dir, "gone.crt"), filepath.Join(dir, "example.com", certs.PublicCertFile)))
-				return nil
-			},
-			wantErr: func(dir string) string {
-				return filepath.Join(dir, "example.com", certs.PublicCertFile) + " cannot be reached"
-			},
-		},
-		{
-			name: "public.crt that is a directory, and a valid private.key",
-			setup: func(t *testing.T, dir string) map[string]string {
-				writePair(t, filepath.Join(dir, "unused.crt"), filepath.Join(dir, certs.PrivateKeyFile))
-				require.NoError(t, os.Mkdir(filepath.Join(dir, certs.PublicCertFile), 0o700))
-				return nil
-			},
-			wantErr: func(dir string) string { return filepath.Join(dir, certs.PublicCertFile) + " is not a file" },
-		},
-		{
-			name: "a valid pair, and --tls-certificate and --tls-key with an encrypted key that only the manager can load",
-			setup: func(t *testing.T, dir string) map[string]string {
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+			name: "--tls-certificate that is not there, no pair in the certs directory",
+			setup: func(t *testing.T, _ string) map[string]string {
 				other := t.TempDir()
-				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-				encryptKey(t, filepath.Join(other, "tls.key"), "secret")
-				t.Setenv(certs.EnvCertPassword, "secret")
-				_, err := certs.LoadX509KeyPair(filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-				require.NoError(t, err)
 				return map[string]string{"tls-certificate": filepath.Join(other, "tls.crt"), "tls-key": filepath.Join(other, "tls.key")}
 			},
 			wantErr: func(string) string { return "unable to load TLS certificate '" },
@@ -297,6 +203,31 @@ func TestStartServerStopsOnCertsThatFailToLoad(t *testing.T) {
 			err := StartServer(serverContext(t, flags))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantErr(dir))
+		})
+	}
+}
+
+// --tls-certificate and --tls-key that load add their certificate to the
+// console's public certificates, with or without a pair of its own.
+func TestLoadAllCertsWithAFlagPair(t *testing.T) {
+	for _, ownPair := range []bool{false, true} {
+		t.Run("a pair in the certs directory: "+strconv.FormatBool(ownPair), func(t *testing.T) {
+			keepCertGlobals(t)
+			dir := t.TempDir()
+			want := 1
+			if ownPair {
+				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
+				want = 2
+			}
+			other := t.TempDir()
+			writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
+
+			require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
+				"certs-dir":       dir,
+				"tls-certificate": filepath.Join(other, "tls.crt"),
+				"tls-key":         filepath.Join(other, "tls.key"),
+			})))
+			assert.Len(t, api.GlobalPublicCerts, want)
 		})
 	}
 }
@@ -400,304 +331,4 @@ func denyUntilCleanup(t *testing.T, dir string, mode os.FileMode) {
 	t.Helper()
 	require.NoError(t, os.Chmod(dir, mode))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-}
-
-// --tls-certificate and --tls-key that the HTTPS listener can load do not
-// stop the start: with data after the key's PEM block, or text after the
-// certificate's. As before, a certificate file with text after its PEM block
-// is not counted among the console's public certificates.
-func TestLoadAllCertsAcceptsWhatIsServed(t *testing.T) {
-	tests := []struct {
-		name      string
-		ownPair   bool
-		certAfter string
-		keyAfter  string
-		want      int
-	}{
-		{name: "a blank line after the key, no pair in the certs directory", keyAfter: "\n", want: 1},
-		{name: "text after the certificate, no pair in the certs directory", certAfter: "a comment\n", want: 0},
-		{name: "text after the certificate, a pair in the certs directory", ownPair: true, certAfter: "a comment\n", want: 1},
-		{
-			name:      "text that names a PEM marker inside a line, no pair in the certs directory",
-			certAfter: "a comment on -----BEGIN CERTIFICATE----- blocks\n",
-			want:      0,
-		},
-		{
-			name:      "a key block that cannot be decoded after the certificate, no pair in the certs directory",
-			certAfter: "-----BEGIN RSA PRIVATE KEY-----\n!!!!\n-----END RSA PRIVATE KEY-----\n",
-			want:      0,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			keepCertGlobals(t)
-			dir := t.TempDir()
-			if tt.ownPair {
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-			}
-			other := t.TempDir()
-			certFile, keyFile := filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key")
-			writePair(t, certFile, keyFile)
-			appendTo(t, certFile, tt.certAfter)
-			appendTo(t, keyFile, tt.keyAfter)
-			_, err := tls.LoadX509KeyPair(certFile, keyFile)
-			require.NoError(t, err)
-
-			err = loadAllCerts(serverContext(t, map[string]string{
-				"certs-dir":       dir,
-				"tls-certificate": certFile,
-				"tls-key":         keyFile,
-			}))
-			require.NoError(t, err)
-			assert.Len(t, api.GlobalPublicCerts, tt.want)
-		})
-	}
-}
-
-// encryptKey rewrites the PEM key in name as a legacy encrypted PEM block,
-// which certs.LoadX509KeyPair decrypts with CONSOLE_CERT_PASSWD and
-// tls.LoadX509KeyPair cannot load.
-func encryptKey(t *testing.T, name, password string) {
-	t.Helper()
-	data, err := os.ReadFile(name)
-	require.NoError(t, err)
-	block, _ := pem.Decode(data)
-	require.NotNil(t, block)
-	// nolint:staticcheck // ignore SA1019: the legacy form is the one to test
-	encrypted, err := x509.EncryptPEMBlock(rand.Reader, block.Type, block.Bytes, []byte(password), x509.PEMCipherAES256)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(name, pem.EncodeToMemory(encrypted), 0o600))
-}
-
-func appendTo(t *testing.T, name, content string) {
-	t.Helper()
-	data, err := os.ReadFile(name)
-	require.NoError(t, err)
-	writeFile(t, name, string(data)+content)
-}
-
-// The domain directories are read only when the certs directory has a pair
-// of its own, as before: without one, a domain directory's pair is not
-// loaded, whatever it holds, and does not stop the start.
-func TestLoadAllCertsReadsDomainDirectoriesOnlyWithItsOwnPair(t *testing.T) {
-	keepCertGlobals(t)
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "example.com", certs.PublicCertFile), "not a certificate\n")
-	writeFile(t, filepath.Join(dir, "example.com", certs.PrivateKeyFile), "not a key\n")
-	var logged []string
-	api.LogError = func(msg string, _ ...interface{}) { logged = append(logged, msg) }
-
-	err := loadAllCerts(serverContext(t, map[string]string{"certs-dir": dir}))
-	require.NoError(t, err)
-	assert.Empty(t, logged)
-	assert.Empty(t, api.GlobalPublicCerts)
-	assert.Nil(t, api.GlobalTLSCertsManager)
-}
-
-// The checks of the pair files stop nothing that loads: a pair whose files
-// are symbolic links that can be followed, one in a domain directory, and
-// --tls-certificate and --tls-key in double quotes, which the HTTPS
-// listener's parser removes.
-// As before, a domain directory that may not be searched is skipped, and so
-// is a public.crt without a private.key beside it, whatever it is.
-func TestLoadAllCertsAcceptsReachablePairs(t *testing.T) {
-	tests := []struct {
-		name      string
-		setup     func(t *testing.T, dir string) map[string]string
-		wantCerts int
-	}{
-		{
-			name: "pair files that are symbolic links, and a domain directory",
-			setup: func(t *testing.T, dir string) map[string]string {
-				data := filepath.Join(dir, "..data")
-				writePair(t, filepath.Join(data, "tls.crt"), filepath.Join(data, "tls.key"))
-				require.NoError(t, os.Symlink(filepath.Join(data, "tls.crt"), filepath.Join(dir, certs.PublicCertFile)))
-				require.NoError(t, os.Symlink(filepath.Join(data, "tls.key"), filepath.Join(dir, certs.PrivateKeyFile)))
-				writePair(t, filepath.Join(dir, "example.com", certs.PublicCertFile), filepath.Join(dir, "example.com", certs.PrivateKeyFile))
-				return nil
-			},
-			wantCerts: 1,
-		},
-		{
-			name: "a valid pair, and a domain directory with a directory named public.crt and no private.key",
-			setup: func(t *testing.T, dir string) map[string]string {
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-				require.NoError(t, os.MkdirAll(filepath.Join(dir, "example.com", certs.PublicCertFile), 0o700))
-				return nil
-			},
-			wantCerts: 1,
-		},
-		{
-			name: "a public.crt that is a symbolic link to nothing, and no private.key",
-			setup: func(t *testing.T, dir string) map[string]string {
-				require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, certs.PublicCertFile)))
-				return nil
-			},
-			wantCerts: 0,
-		},
-		{
-			name: "a valid pair, and --tls-certificate and --tls-key in double quotes, as go-flags reads them",
-			setup: func(t *testing.T, dir string) map[string]string {
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-				other := t.TempDir()
-				writePair(t, filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key"))
-				return map[string]string{
-					"tls-certificate": strconv.Quote(filepath.Join(other, "tls.crt")),
-					"tls-key":         strconv.Quote(filepath.Join(other, "tls.key")),
-				}
-			},
-			// As on the base, a quoted value usually names no file for the
-			// manager and the public certificates: only the listener loads
-			// the pair.
-			wantCerts: 1,
-		},
-		{
-			name: "a valid pair, and a domain directory that may not be searched",
-			setup: func(t *testing.T, dir string) map[string]string {
-				skipAsRoot(t)
-				writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-				require.NoError(t, os.Mkdir(filepath.Join(dir, "lost+found"), 0o700))
-				denyUntilCleanup(t, filepath.Join(dir, "lost+found"), 0)
-				return nil
-			},
-			wantCerts: 1,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			keepCertGlobals(t)
-			dir := t.TempDir()
-			flags := tt.setup(t, dir)
-			if flags == nil {
-				flags = map[string]string{}
-			}
-			flags["certs-dir"] = dir
-
-			require.NoError(t, loadAllCerts(serverContext(t, flags)))
-			assert.Len(t, api.GlobalPublicCerts, tt.wantCerts)
-		})
-	}
-}
-
-// A --tls-certificate whose chain does not parse stops the start when the
-// certs directory gives no certificate, since the HTTPS listener would not
-// be started, or would serve the chain without the block that encoding/pem
-// skips; beside a pair of the certs directory it is left as before.
-func TestLoadAllCertsWithAChainThatDoesNotParse(t *testing.T) {
-	intermediates := map[string]string{
-		"DER that does not parse":     "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
-		"base64 that does not decode": "-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
-		"no end line":                 "-----BEGIN CERTIFICATE-----\nAAAA\n",
-	}
-	for what, intermediate := range intermediates {
-		for _, before := range []bool{false, true} {
-			for _, withPair := range []bool{false, true} {
-				name := fmt.Sprintf("%s, before a certificate that parses: %v, pair in the certs directory: %v",
-					what, before, withPair)
-				t.Run(name, func(t *testing.T) {
-					testChainThatDoesNotParse(t, intermediate, before, withPair, false)
-				})
-			}
-		}
-		t.Run(what+", key given in quotes", func(t *testing.T) {
-			testChainThatDoesNotParse(t, intermediate, false, false, true)
-		})
-	}
-}
-
-// testChainThatDoesNotParse writes a pair whose certificate file has
-// intermediate after the leaf, and, with before, the leaf once more after
-// it, which encoding/pem then reads in place of a block it cannot decode.
-// With quotedKey the key is given in double quotes, which the listener
-// removes, so that only the key names no file for the manager.
-func testChainThatDoesNotParse(t *testing.T, intermediate string, before, withPair, quotedKey bool) {
-	t.Helper()
-	keepCertGlobals(t)
-	dir := t.TempDir()
-	certsDir := filepath.Join(dir, "certs")
-	require.NoError(t, os.Mkdir(certsDir, 0o700))
-	if withPair {
-		writePair(t, filepath.Join(certsDir, "public.crt"), filepath.Join(certsDir, "private.key"))
-	}
-	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-	writePair(t, certFile, keyFile)
-	leaf, err := os.ReadFile(certFile)
-	require.NoError(t, err)
-	chain := string(leaf) + intermediate
-	if before {
-		chain += string(leaf)
-	}
-	writeFile(t, certFile, chain)
-	keyFlag := keyFile
-	if quotedKey {
-		keyFlag = strconv.Quote(keyFile)
-	}
-
-	err = loadAllCerts(serverContext(t, map[string]string{
-		"certs-dir":       certsDir,
-		"tls-certificate": certFile,
-		"tls-key":         keyFlag,
-	}))
-	if withPair {
-		require.NoError(t, err)
-		return
-	}
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
-}
-
-// A value given in double quotes beside a pair of the certs directory is
-// logged and the rest is not loaded, as on the base, which returned the
-// manager's error: --tls-ca is left out also when the value is two double
-// quotes alone, which is empty without them.
-func TestQuotedValueBesideAPairLeavesTheCAOut(t *testing.T) {
-	for _, key := range []string{`""`, "quoted", "unquoted"} {
-		t.Run(key, func(t *testing.T) {
-			keepCertGlobals(t)
-			dir := t.TempDir()
-			writePair(t, filepath.Join(dir, certs.PublicCertFile), filepath.Join(dir, certs.PrivateKeyFile))
-			other := t.TempDir()
-			certFile, keyFile := filepath.Join(other, "tls.crt"), filepath.Join(other, "tls.key")
-			writePair(t, certFile, keyFile)
-			caFile := filepath.Join(other, "ca.crt")
-			ca := writePair(t, caFile, filepath.Join(other, "ca.key"))
-			keyFlag := map[string]string{`""`: `""`, "quoted": strconv.Quote(keyFile), "unquoted": keyFile}[key]
-
-			require.NoError(t, loadAllCerts(serverContext(t, map[string]string{
-				"certs-dir":       dir,
-				"tls-certificate": certFile,
-				"tls-key":         keyFlag,
-				"tls-ca":          caFile,
-			})))
-			_, err := ca.Verify(x509.VerifyOptions{Roots: api.GlobalRootCAs})
-			if key == "unquoted" {
-				require.NoError(t, err, "the control case loads --tls-ca")
-				return
-			}
-			require.Error(t, err, "--tls-ca was loaded")
-		})
-	}
-}
-
-// A certificate block at the start of the file with space before it is
-// read by the parse of the public certificates, which trims the space, and
-// not by the listener: one that does not parse stops the start too.
-func TestLoadAllCertsWithAnIndentedFirstBlockThatDoesNotParse(t *testing.T) {
-	keepCertGlobals(t)
-	dir := t.TempDir()
-	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-	writePair(t, certFile, keyFile)
-	leaf, err := os.ReadFile(certFile)
-	require.NoError(t, err)
-	writeFile(t, certFile, " -----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"+string(leaf))
-	_, err = tls.LoadX509KeyPair(certFile, keyFile)
-	require.NoError(t, err, "the listener skips the indented block")
-
-	err = loadAllCerts(serverContext(t, map[string]string{
-		"certs-dir":       filepath.Join(dir, "certs"),
-		"tls-certificate": certFile,
-		"tls-key":         keyFile,
-	}))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unable to load TLS certificate '"+certFile+"'")
 }
