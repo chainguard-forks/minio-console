@@ -196,6 +196,9 @@ func LoadX509KeyPair(certFile, keyFile string) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	key, rest := pem.Decode(keyPEMBlock)
+	if key == nil {
+		return tls.Certificate{}, errors.New("the private key contains no PEM data")
+	}
 	if len(rest) > 0 {
 		return tls.Certificate{}, errors.New("the private key contains additional data")
 	}

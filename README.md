@@ -214,7 +214,21 @@ finds in these places when it starts:
  - its own certificate: `public.crt` in `~/.console/certs` or in `<dir>`, when `private.key` is there too;
  - the file given with `--tls-ca`.
 
-If `console server` logs `Unable to load certs` when it starts, it may have left out some or all of these places.
+When it starts, `console server` handles these places as follows:
+
+ - a certificate or key, in the certs directory or given with `--tls-certificate` and `--tls-key`, that is there but
+   fails to load stops the start, with `Unable to load certs` and the error, except as the last point says; so does
+   a `CAs` path that is a file it can read and that holds no certificate it can parse, or that is neither a file nor
+   a directory;
+ - a certs directory that cannot be created or searched for lack of permission is logged and skipped, and the rest
+   is loaded; one that cannot be resolved or created for another reason is logged, and the console starts without
+   certificates;
+ - a certificate or key that is a named pipe, a socket or a character device is read only where earlier versions
+   read it, since it can be read once only, and the pair it belongs to is checked only where it is read. A pair that
+   holds one and fails to load stops the start with `Unable to load certs` only when it fails where the console reads
+   it first; otherwise, as before, only the HTTPS listener finds it, and the console may then stop with
+   `error serving API`, wait for the pipe to be written again, or, when the certificate sends none, stay on HTTP
+   alone.
 
 On Linux, `console server` reads the certificates of the system once, from the places that Go reads them from.
 `SSL_CERT_FILE` names a file that is read instead of the system's file, and `SSL_CERT_DIR` a list of

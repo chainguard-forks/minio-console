@@ -17,9 +17,12 @@
 package main
 
 import (
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/go-openapi/loads"
@@ -130,13 +133,37 @@ func loadAllCerts(ctx *cli.Context) error {
 	// Set all certs and CAs directories path
 	certs.GlobalCertsDir, _, err = certs.NewConfigDirFromCtx(ctx, "certs-dir", certs.DefaultCertsDir.Get)
 	if err != nil {
-		return err
+		// Without a certs directory there is nothing to load: log this as a
+		// warning and continue running console without TLS certificates
+		api.LogError("Unable to load certs, console runs without TLS certificates: %v", err)
+		return nil
 	}
 
 	certs.GlobalCertsCADir = &certs.ConfigDir{Path: filepath.Join(certs.GlobalCertsDir.Get(), certs.CertsCADir)}
-	// check if certs and CAs directories exists or can be created
-	if err = certs.MkdirAllIgnorePerm(certs.GlobalCertsCADir.Get()); err != nil {
-		return fmt.Errorf("unable to create certs CA directory at %s: failed with %w", certs.GlobalCertsCADir.Get(), err)
+
+	// NewConfigDirFromCtx does not report a certs directory that it could not
+	// create for lack of permission, nor one that it may not search. Such a
+	// directory gives nothing to load; it is logged, and the rest is loaded.
+	if _, err = os.Stat(certs.GlobalCertsDir.Get()); err == nil {
+		_, err = os.Lstat(certs.GlobalCertsCADir.Get())
+		if !errors.Is(err, os.ErrPermission) {
+			err = nil
+		}
+	}
+	if err != nil {
+		api.LogError("Unable to use certs directory, console loads nothing from it: %v", err)
+	}
+
+	// A CAs path that is a file is loaded as a file of certificates; one that
+	// is neither a file nor a directory, such as a pipe or a device, is not
+	// read, as before. A CAs directory that cannot be created holds nothing
+	// to load.
+	if info, statErr := os.Stat(certs.GlobalCertsCADir.Get()); statErr == nil && !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unable to load the CAs at %s: it is neither a file nor a directory", certs.GlobalCertsCADir.Get())
+		}
+	} else if err = certs.MkdirAllIgnorePerm(certs.GlobalCertsCADir.Get()); err != nil {
+		api.LogError("Unable to create certs CA directory at %s: %v", certs.GlobalCertsCADir.Get(), err)
 	}
 
 	// load the certificates and the CAs
@@ -158,6 +185,10 @@ func loadAllCerts(ctx *cli.Context) error {
 			x509Certs, err := certs.ParsePublicCertFile(swaggerServerCertificate)
 			if err == nil {
 				api.GlobalPublicCerts = append(api.GlobalPublicCerts, x509Certs...)
+			} else if !readOnce(swaggerServerCertificate) {
+				// A pipe may have been read by the manager already: its
+				// error is left to the listener, as before.
+				return fmt.Errorf("unable to load TLS certificate '%s': %w", swaggerServerCertificate, err)
 			}
 		}
 
@@ -175,4 +206,36 @@ func loadAllCerts(ctx *cli.Context) error {
 	}
 
 	return nil
+}
+
+// checkListenerPair loads, with tls.LoadX509KeyPair, the pair that the HTTPS
+// listener of server loads (Server.Serve in api/custom-server.go): the values
+// that its parser gave --tls-certificate and --tls-key, or TLS_CERTIFICATE
+// and TLS_PRIVATE_KEY in their place. It loads nothing when the listener is
+// not enabled or either value is empty, as the listener does, and nothing
+// when either is a pipe, a socket or a device: such a file can be read once
+// only, and is read where earlier versions read it.
+func checkListenerPair(server *api.Server) error {
+	schemes := server.EnabledListeners
+	if len(schemes) == 0 {
+		schemes = []string{"http"}
+	}
+	if !slices.Contains(schemes, "https") {
+		return nil
+	}
+	cert, key := string(server.TLSCertificate), string(server.TLSCertificateKey)
+	if cert == "" || key == "" || readOnce(cert) || readOnce(key) {
+		return nil
+	}
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return fmt.Errorf("unable to load TLS certificate '%s,%s': %w", cert, key, err)
+	}
+	return nil
+}
+
+// readOnce tells whether name is a named pipe, a socket or a character
+// device, which can be read once only.
+func readOnce(name string) bool {
+	info, err := os.Stat(name)
+	return err == nil && info.Mode()&(os.ModeNamedPipe|os.ModeSocket|os.ModeCharDevice) != 0
 }

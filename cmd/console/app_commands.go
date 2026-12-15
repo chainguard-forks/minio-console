@@ -36,9 +36,14 @@ var appCmds = []cli.Command{
 
 // StartServer starts the console service
 func StartServer(ctx *cli.Context) error {
+	// loadAllCerts returns an error when a certificate pair that it finds, in
+	// the certs directory or in --tls-certificate and --tls-key, fails to
+	// load, or when the CAs path fails to load (see there). That stops the
+	// start: running on would leave out the CAs, and the console's own
+	// certificates.
 	if err := loadAllCerts(ctx); err != nil {
-		// Log this as a warning and continue running console without TLS certificates
 		api.LogError("Unable to load certs: %v", err)
+		return err
 	}
 
 	// The logger takes a clone of the transport for each of its webhooks, and a
@@ -92,6 +97,14 @@ func StartServer(ctx *cli.Context) error {
 		api.TLSPort = strconv.Itoa(server.TLSPort)
 		api.Hostname = rctx.Host
 		api.TLSRedirect = rctx.TLSRedirect
+	}
+
+	// The HTTPS listener loads its own pair only once it serves, after the
+	// HTTP listener has started. A pair that fails to load stops the start
+	// here instead, as the certificates loaded above do.
+	if err = checkListenerPair(server); err != nil {
+		api.LogError("Unable to load certs: %v", err)
+		return err
 	}
 
 	defer server.Shutdown()
