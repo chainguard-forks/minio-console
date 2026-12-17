@@ -22,7 +22,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -1144,7 +1143,7 @@ func Test_sessionTokenProblem(t *testing.T) {
 // the console decrypts the cookie to that text. The IV and the nonce are zeros: nothing here
 // depends on them.
 func sessionCookieOf(t *testing.T, text string) string {
-	key := pbkdf2.Key([]byte(xjwt.GetPBKDFPassphrase()), []byte(xjwt.GetPBKDFSalt()), 4096, 32, sha1.New)
+	key := pbkdf2.Key([]byte(xjwt.GetPBKDFPassphrase()), []byte(xjwt.GetPBKDFSalt()), 4096, 32, sha256.New)
 	iv := make([]byte, 16)
 	mac := hmac.New(sha256.New, key)
 	mac.Write(iv)

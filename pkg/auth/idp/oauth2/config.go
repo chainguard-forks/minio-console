@@ -19,7 +19,7 @@
 package oauth2
 
 import (
-	"crypto/sha1"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"strings"
@@ -121,7 +121,7 @@ func (pc ProviderConfig) GetOauth2Provider(name string, scopes []string, r *http
 
 func (pc ProviderConfig) GetStateKeyFunc() StateKeyFunc {
 	return func() []byte {
-		return pbkdf2.Key([]byte(pc.HMACPassphrase), []byte(pc.HMACSalt), 4096, 32, sha1.New)
+		return pbkdf2.Key([]byte(pc.HMACPassphrase), []byte(pc.HMACSalt), 4096, 32, sha256.New)
 	}
 }
 

@@ -17,7 +17,7 @@
 package utils
 
 import (
-	"crypto/sha1"
+	"crypto/sha256"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -38,9 +38,9 @@ func TestRandomCharString(t *testing.T) {
 func TestComputeHmac256(t *testing.T) {
 	funcAssert := assert.New(t)
 	// Test-1 : ComputeHmac256() should return the right Hmac256 string based on a derived key
-	derivedKey := pbkdf2.Key([]byte("secret"), []byte("salt"), 4096, 32, sha1.New)
+	derivedKey := pbkdf2.Key([]byte("secret"), []byte("salt"), 4096, 32, sha256.New)
 	message := "hello world"
-	expectedHmac := "5r32q7W+0hcBnqzQwJJUDzVGoVivXGSodTcHSqG/9Q8="
+	expectedHmac := "j30PgBA4oz+8vqr8JkbpNKx3iGoJd/FMyiyD4T4clN4="
 	hmac := ComputeHmac256(message, derivedKey)
 	funcAssert.Equal(hmac, expectedHmac)
 }
